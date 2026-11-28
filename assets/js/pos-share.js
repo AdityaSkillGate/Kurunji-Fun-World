@@ -4,7 +4,7 @@
  * Kurunji Fun World Staff POS
  */
 
-const OWNER_WHATSAPP_NUMBER = "919751182000"; // +91 97511 82000
+const OWNER_WHATSAPP_NUMBER = "919655182000"; // +91 97511 82000
 const PARK_LOCATION_ADDRESS = "Kurunji Fun World, 5/1, Moonjikkal, Kodaikanal-624101";
 
 const POSShare = {
