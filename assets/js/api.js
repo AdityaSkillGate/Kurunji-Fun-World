@@ -8,10 +8,14 @@ function generateClientBillId(floorPrefix) {
     else floor = "GF";
 
     let staffTag = "S1";
-    const sStr = String(localStorage.getItem('adminEmail') || sessionStorage.getItem('adminEmail') || 'staff-1').toLowerCase();
+    const sStr = String(sessionStorage.getItem('adminEmail') || localStorage.getItem('adminEmail') || 'staff-1').toLowerCase();
     const match = sStr.match(/staff[-_]?([0-9]+)/);
     if (match) {
         staffTag = "S" + match[1];
+    } else if (sStr.includes('sheema')) {
+        staffTag = "SHM";
+    } else if (sStr.includes('kanjana')) {
+        staffTag = "KNJ";
     } else if (sStr.includes('admin')) {
         staffTag = "ADM";
     } else if (sStr.includes('manager')) {
@@ -37,16 +41,18 @@ const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbycVRW_d0nUU1gE
 // ==========================================
 
 function getAuthToken() {
-    let token = sessionStorage.getItem('adminToken') || localStorage.getItem('adminToken');
-    if (!token || token.trim() === '') {
-        // Safe default token so staff POS operations never fail
-        token = 'TKN-STAFF-ACTIVE';
-        try {
-            sessionStorage.setItem('adminToken', token);
-            localStorage.setItem('adminToken', token);
-        } catch(e) {}
+    // Purge legacy insecure tokens from persistent localStorage
+    try {
+        localStorage.removeItem('adminToken');
+        localStorage.removeItem('adminRole');
+        localStorage.removeItem('adminEmail');
+    } catch(e) {}
+
+    const token = sessionStorage.getItem('adminToken') || '';
+    if (!token || token === 'TKN-STAFF-ACTIVE' || token === 'mock-token-123') {
+        return '';
     }
-    return token;
+    return token.trim();
 }
 
 async function adminLogin(email, password) {
@@ -92,6 +98,15 @@ async function logoutAdmin() {
     sessionStorage.removeItem('adminToken');
     sessionStorage.removeItem('adminRole');
     sessionStorage.removeItem('adminEmail');
+    sessionStorage.removeItem('adminLoginAt');
+    sessionStorage.removeItem('adminExpiresAt');
+    sessionStorage.removeItem('adminLastActivity');
+    sessionStorage.removeItem('last_auth_validation_time');
+    try {
+        localStorage.removeItem('adminToken');
+        localStorage.removeItem('adminRole');
+        localStorage.removeItem('adminEmail');
+    } catch(e) {}
 }
 
 async function validateAdminSession() {
@@ -428,11 +443,14 @@ async function processRecharge(rechargeData) {
         if(data.status === 'error') throw new Error(data.message);
         return data;
     } catch (error) {
-        console.warn("Recharge offline fallback:", error.message);
-        const offId = typeof POSOfflineSync !== 'undefined' ? POSOfflineSync.generateOfflineId('B-GF-REC') : 'B-GF-REC-OFF-' + Date.now();
-        const res = { status: 'success', billId: offId, transaction: offId, balance: pkgPoints, points: pkgPoints, cardNumber: rechargeData.cardNumber, offline: true };
-        if (typeof POSOfflineSync !== 'undefined') POSOfflineSync.enqueue('processRecharge', rechargeData, res);
-        return res;
+        if (!navigator.onLine) {
+            console.warn("Recharge offline fallback:", error.message);
+            const offId = typeof POSOfflineSync !== 'undefined' ? POSOfflineSync.generateOfflineId('B-GF-REC') : 'B-GF-REC-OFF-' + Date.now();
+            const res = { status: 'success', billId: offId, transaction: offId, balance: pkgPoints, points: pkgPoints, cardNumber: rechargeData.cardNumber, offline: true };
+            if (typeof POSOfflineSync !== 'undefined') POSOfflineSync.enqueue('processRecharge', rechargeData, res);
+            return res;
+        }
+        throw error;
     }
 }
 
@@ -637,7 +655,10 @@ async function fetchAddons() {
 }
 
 async function processAddonsBilling(billData) {
-    const total = billData.items ? billData.items.reduce((sum, item) => sum + (item.price * item.qty), 0) : 0;
+    const subtotal = billData.items ? billData.items.reduce((sum, item) => sum + (item.price * item.qty), 0) : 0;
+    const total = (billData.total !== undefined && !isNaN(parseFloat(billData.total)))
+        ? parseFloat(billData.total)
+        : Math.max(0, subtotal - (parseFloat(billData.discount) || 0));
 
     if (!navigator.onLine) {
         const offId = generateClientBillId('ADD');
@@ -657,11 +678,14 @@ async function processAddonsBilling(billData) {
         if(data.status === 'error') throw new Error(data.message);
         return data;
     } catch (error) {
-        console.warn("Addons billing offline fallback:", error.message);
-        const offId = generateClientBillId('ADD');
-        const res = { status: 'success', billId: offId, total: total, items: billData.items, offline: true };
-        if (typeof POSOfflineSync !== 'undefined') POSOfflineSync.enqueue('processAddonsBilling', billData, res);
-        return res;
+        console.warn("Addons billing error:", error.message);
+        if (!navigator.onLine) {
+            const offId = generateClientBillId('ADD');
+            const res = { status: 'success', billId: offId, total: total, items: billData.items, offline: true };
+            if (typeof POSOfflineSync !== 'undefined') POSOfflineSync.enqueue('processAddonsBilling', billData, res);
+            return res;
+        }
+        throw error;
     }
 }
 
@@ -966,3 +990,132 @@ async function fetchWalletHistory(query) {
 
 
 
+
+
+// ==========================================
+// GRIP SOCKS INVENTORY ENDPOINTS
+// ==========================================
+async function fetchSocksInventory() {
+    const cacheKey = 'kurunji_socks_inventory';
+    const defaultInv = { itemId: 'PROD-01', name: 'Grip Socks', stock: 100, unitPrice: 105, lowStockAlert: 20 };
+
+    if (APPS_SCRIPT_URL === 'YOUR_APPS_SCRIPT_URL_HERE' || !navigator.onLine) {
+        try {
+            const cached = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+            return { status: 'success', inventory: cached || defaultInv, logs: [] };
+        } catch(e) {
+            return { status: 'success', inventory: defaultInv, logs: [] };
+        }
+    }
+
+    try {
+        const queryParams = new URLSearchParams({ action: 'fetchSocksInventory', token: getAuthToken() }).toString();
+        const response = await fetch(APPS_SCRIPT_URL + '?' + queryParams, { cache: 'no-store' });
+        const data = await response.json();
+        if (data && data.status === 'success' && data.inventory) {
+            try { localStorage.setItem(cacheKey, JSON.stringify(data.inventory)); } catch(e) {}
+            return data;
+        }
+    } catch(err) {
+        console.warn('fetchSocksInventory fallback to local cache:', err.message);
+    }
+
+    try {
+        const cached = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+        return { status: 'success', inventory: cached || defaultInv, logs: [] };
+    } catch(e) {
+        return { status: 'success', inventory: defaultInv, logs: [] };
+    }
+}
+
+async function updateSocksInventory(payload) {
+    const cacheKey = 'kurunji_socks_inventory';
+    if (APPS_SCRIPT_URL === 'YOUR_APPS_SCRIPT_URL_HERE' || !navigator.onLine) {
+        const cur = JSON.parse(localStorage.getItem(cacheKey) || '{"itemId":"PROD-01","name":"Grip Socks","stock":100,"unitPrice":105,"lowStockAlert":20}');
+        const q = parseInt(payload.qty, 10) || 0;
+        cur.stock = payload.mode === 'SET' ? Math.max(0, q) : Math.max(0, (cur.stock || 0) + q);
+        if (payload.unitPrice !== undefined && payload.unitPrice !== '' && !isNaN(parseFloat(payload.unitPrice))) {
+            cur.unitPrice = parseFloat(payload.unitPrice);
+        }
+        if (payload.lowStockAlert !== undefined && payload.lowStockAlert !== '' && !isNaN(parseInt(payload.lowStockAlert, 10))) {
+            cur.lowStockAlert = parseInt(payload.lowStockAlert, 10);
+        }
+        try { localStorage.setItem(cacheKey, JSON.stringify(cur)); } catch(e) {}
+        return { status: 'success', inventory: cur, logs: [] };
+    }
+
+    const body = { token: getAuthToken(), ...payload };
+    const response = await fetch(APPS_SCRIPT_URL + '?action=updateSocksInventory', {
+        method: 'POST',
+        body: JSON.stringify(body),
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' }
+    });
+    const data = await response.json();
+    if (data && data.status === 'success' && data.inventory) {
+        try { localStorage.setItem(cacheKey, JSON.stringify(data.inventory)); } catch(e) {}
+    }
+    return data;
+}
+
+// ==========================================
+// ADMIN-ONLY BILL DELETE ENDPOINT
+// ==========================================
+async function deleteBillTransaction(deleteData) {
+    const token = getAuthToken();
+    const role = String(sessionStorage.getItem('adminRole') || '').toUpperCase().trim();
+    if (!token || (role !== 'SUPER_ADMIN' && role !== 'ADMIN')) {
+        return { status: 'error', message: 'Forbidden: Only Admin login can delete bills.' };
+    }
+
+    const txnId = String(deleteData.transactionId || '').trim();
+    const passcode = String(deleteData.passcode || '').trim();
+    if (!txnId || !passcode) {
+        return { status: 'error', message: 'Transaction ID and Admin passcode are required.' };
+    }
+
+    // Check offline queue removal if local-only offline bill
+    const removeFromLocalQueue = () => {
+        try {
+            const qKey = 'kurunji_offline_bills_queue';
+            const q = JSON.parse(localStorage.getItem(qKey) || '[]');
+            const filtered = q.filter(item => {
+                const bid = item.id || (item.result && item.result.billId) || '';
+                return String(bid).trim() !== txnId;
+            });
+            if (filtered.length !== q.length) {
+                localStorage.setItem(qKey, JSON.stringify(filtered));
+                return true;
+            }
+        } catch(e) {}
+        return false;
+    };
+
+    if (!navigator.onLine || APPS_SCRIPT_URL === 'YOUR_APPS_SCRIPT_URL_HERE') {
+        if (passcode !== 'KURUNJIFUNWORLD') {
+            return { status: 'error', message: 'Invalid security passcode.' };
+        }
+        const removedLocal = removeFromLocalQueue();
+        if (removedLocal) {
+            return { status: 'success', message: `Offline bill ${txnId} deleted.` };
+        }
+        return { status: 'error', message: 'Cannot delete server bill while offline.' };
+    }
+
+    const body = {
+        token,
+        action: 'deleteBill',
+        transactionId: txnId,
+        passcode,
+        reason: deleteData.reason || 'Admin Deleted'
+    };
+    const response = await fetch(APPS_SCRIPT_URL + '?action=deleteBill', {
+        method: 'POST',
+        body: JSON.stringify(body),
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' }
+    });
+    const res = await response.json();
+    if (res && res.status === 'success') {
+        removeFromLocalQueue();
+    }
+    return res;
+}

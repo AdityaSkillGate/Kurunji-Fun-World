@@ -9,18 +9,21 @@ function initDashboard() {
     if (!session) return;
 
     // Display Staff Header Info
-    const staffNameEl = document.getElementById('staff-name') || document.getElementById('staff-name-mobile');
+    const staffNameEl = document.getElementById('staff-name');
+    const staffNameMobEl = document.getElementById('staff-name-mobile');
     const staffRoleEl = document.getElementById('staff-role');
     const staffBadge = document.getElementById('staff-email-badge');
 
-    if (staffNameEl && session.email) {
-        staffNameEl.textContent = session.email.split('@')[0].toUpperCase();
-    }
+    const shortName = session.email ? session.email.split('@')[0].toUpperCase() : 'STAFF';
+    if (staffNameEl) staffNameEl.textContent = shortName;
+    if (staffNameMobEl) staffNameMobEl.textContent = shortName;
     if (staffRoleEl && session.role) {
-        staffRoleEl.textContent = session.role === 'SUPER_ADMIN' ? 'Administrator' : (session.role === 'MANAGER' ? 'Manager' : 'Counter Staff');
+        staffRoleEl.textContent = (session.role === 'SUPER_ADMIN' || session.role === 'ADMIN')
+            ? 'Administrator'
+            : (session.role === 'MANAGER' ? 'Manager' : 'Counter Staff');
     }
     if (staffBadge && session.email) {
-        staffBadge.textContent = session.email.split('@')[0].toUpperCase();
+        staffBadge.textContent = shortName;
     }
 
     // Set today's date formatted nicely
@@ -53,6 +56,7 @@ function initDashboard() {
 
     // Initialize Live Dashboard Stats & Reports
     loadDashboardStats();
+    loadDashboardSocksStock();
 
     // Setup Refresh Button if present
     const refreshBtn = document.getElementById('refresh-stats-btn');
@@ -196,4 +200,16 @@ function renderStats(stats) {
     setEl("stat-wallets", stats.wallets);
     setEl("stat-recharges", stats.recharges);
     setEl("stat-visitors", stats.visitors);
+}
+
+
+async function loadDashboardSocksStock() {
+    const badge = document.getElementById('dash-socks-badge');
+    if (!badge || typeof fetchSocksInventory !== 'function') return;
+    try {
+        const res = await fetchSocksInventory();
+        if (res && res.status === 'success' && res.inventory) {
+            badge.textContent = `Socks Stock: ${res.inventory.stock} pairs`;
+        }
+    } catch (e) {}
 }

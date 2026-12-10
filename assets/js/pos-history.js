@@ -397,6 +397,7 @@ function applyFilters() {
 }
 
 function renderTable(data) {
+    txByIdMap = {};
     const tbody = document.getElementById('history-tbody');
     const cardsContainer = document.getElementById('history-cards');
     const noRes = document.getElementById('no-results');
@@ -446,10 +447,20 @@ function renderTable(data) {
             let amtDisplay = txn.amount > 0 ? `₹${parseFloat(txn.amount).toLocaleString('en-IN')}` : '-';
             let ptsDisplay = txn.points > 0 ? `●${txn.points} pts` : '';
 
-            // Action Button
-            const actionBtnHtml = txn.status === 'COMPLETED' ? 
-                `<button onclick="openRefundModal('${txn.id}', '${txn.type}', ${txn.amount}, ${txn.points}, '${(txn.customerName || '').replace(/'/g, "\\'")}', '${(txn.cardNumber || '').replace(/'/g, "\\'")}')" class="text-red-600 hover:text-red-800 bg-red-50 hover:bg-red-100 px-2.5 py-1 rounded text-xs font-bold transition-colors">REVERSE</button>` : 
-                `<span class="text-slate-300 text-xs">-</span>`;
+            // Action Buttons (Print, Send Owner, Reverse)
+            const safeIdAttr = String(txn.id || '').replace(/'/g, "\\'");
+            txByIdMap[txn.id] = txn;
+
+            const printBtnHtml = `<button type="button" onclick="printPastBill('${safeIdAttr}')" class="text-slate-700 hover:text-primary bg-slate-100 hover:bg-blue-50 border border-slate-200 px-2 py-1 rounded text-[11px] font-bold transition-colors inline-flex items-center gap-1" title="Print / Preview Receipt"><span class="material-symbols-outlined text-xs">print</span><span>Print</span></button>`;
+            const ownerBtnHtml = `<button type="button" onclick="sendPastBillToOwner('${safeIdAttr}')" class="text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-1 rounded text-[11px] font-bold transition-colors inline-flex items-center gap-1" title="Send Bill to Owner (+91 96551 82000)"><span class="material-symbols-outlined text-xs">send</span><span>Owner</span></button>`;
+            const reverseBtnHtml = txn.status === 'COMPLETED' ? 
+                `<button type="button" onclick="openRefundModal('${safeIdAttr}', '${txn.type}', ${txn.amount}, ${txn.points}, '${(txn.customerName || '').replace(/'/g, "\\'")}', '${(txn.cardNumber || '').replace(/'/g, "\\'")}')" class="text-red-600 hover:text-red-800 bg-red-50 hover:bg-red-100 border border-red-200 px-2 py-1 rounded text-[11px] font-bold transition-colors">REVERSE</button>` : 
+                '';
+            const isAdmin = currentSession && (currentSession.role === 'SUPER_ADMIN' || currentSession.role === 'ADMIN');
+            const deleteBtnHtml = isAdmin
+                ? `<button type="button" onclick="openDeleteBillModal('${safeIdAttr}')" class="admin-delete-btn" title="Admin Only: Delete Bill"><span class="material-symbols-outlined text-xs">delete</span><span>Delete</span></button>`
+                : '';
+            const actionBtnHtml = `<div class="inline-flex items-center justify-end gap-1.5 flex-wrap">${printBtnHtml}${ownerBtnHtml}${reverseBtnHtml}${deleteBtnHtml}</div>`;
 
             // 1. Desktop Table Row
             if (tbody) {
@@ -591,6 +602,142 @@ document.getElementById('refund-form').addEventListener('submit', async (e) => {
 
 
 let latestFilteredList = [];
+let txByIdMap = {};
+
+function buildPastBillData(txn) {
+    const dateStr = `${formatDisplayDate(txn.date)}, ${formatDisplayTime(txn.time)}`;
+    const amt = parseFloat(txn.amount) || 0;
+    const pts = parseFloat(txn.points) || 0;
+    const totalStr = amt > 0 ? `₹${amt.toLocaleString('en-IN')}` : `●${pts} pts`;
+
+    const itemsList = Array.isArray(txn.items) && txn.items.length > 0
+        ? txn.items
+        : [`${txn.type || 'Billing'} (${amt > 0 ? totalStr : pts + ' pts'})`];
+
+    return {
+        date: dateStr,
+        billId: txn.id,
+        total: totalStr,
+        mode: txn.paymentMethod || txn.mode || 'Cash',
+        card: txn.cardNumber || '',
+        addedPoints: (txn.type && txn.type.includes('Recharge') && pts > 0) ? `${pts} pts` : '',
+        balance: '',
+        duration: txn.duration || '',
+        floor: txn.type || '',
+        customerName: txn.customerName || 'Walk-in Guest',
+        customerPhone: txn.customerPhone ? String(txn.customerPhone).replace(/[^0-9]/g, '') : '',
+        adultCount: parseInt(txn.adultCount, 10) || 0,
+        childCount: parseInt(txn.childCount, 10) || 0,
+        staff: txn.staff || 'staff-1',
+        items: itemsList
+    };
+}
+
+window.sendPastBillToOwner = function(billId) {
+    const txn = txByIdMap[billId] || allTransactions.find(t => t.id === billId);
+    if (!txn) return;
+    if (typeof POSShare === 'undefined') return;
+    const billData = buildPastBillData(txn);
+    const msg = POSShare.formatBillForOwner(billData);
+    const targetOwner = (typeof OWNER_WHATSAPP_NUMBER !== 'undefined') ? OWNER_WHATSAPP_NUMBER : '919655182000';
+    POSShare.sendWhatsApp(targetOwner, msg);
+};
+
+window.printPastBill = function(billId) {
+    const txn = txByIdMap[billId] || allTransactions.find(t => t.id === billId);
+    if (!txn) return;
+    const d = buildPastBillData(txn);
+
+    const setT = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = val;
+    };
+    const setVal = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) el.value = val;
+    };
+
+    setVal('cust-name', d.customerName);
+    setVal('cust-phone', d.customerPhone);
+    setVal('adult-count', d.adultCount);
+    setVal('child-count', d.childCount);
+
+    setT('receipt-zone-label', txn.type || 'Official Bill Receipt');
+    setT('receipt-date', d.date);
+    setT('receipt-bill', d.billId);
+    setT('receipt-cust-name', d.customerName + (d.customerPhone ? ` (+91 ${d.customerPhone})` : ''));
+    setT('receipt-total', d.total);
+    setT('receipt-mode', d.mode);
+
+    const durRow = document.getElementById('receipt-duration-row');
+    if (durRow) {
+        if (d.duration) {
+            durRow.classList.remove('hidden');
+            setT('receipt-duration', d.duration);
+        } else {
+            durRow.classList.add('hidden');
+            setT('receipt-duration', '');
+        }
+    }
+
+    const cardRow = document.getElementById('receipt-card-row');
+    if (cardRow) {
+        if (d.card) {
+            cardRow.classList.remove('hidden');
+            setT('receipt-card', d.card);
+        } else {
+            cardRow.classList.add('hidden');
+            setT('receipt-card', '');
+        }
+    }
+
+    const itemsContainer = document.getElementById('receipt-items');
+    if (itemsContainer) {
+        itemsContainer.innerHTML = '';
+        d.items.forEach(itemStr => {
+            const row = document.createElement('div');
+            row.className = 'flex justify-between text-xs py-0.5 text-slate-700 font-medium';
+            row.textContent = itemStr;
+            itemsContainer.appendChild(row);
+        });
+        if (d.adultCount > 0 || d.childCount > 0) {
+            const demoRow = document.createElement('div');
+            demoRow.className = 'flex justify-between text-[11px] font-bold text-slate-500 pt-1 border-t border-slate-100';
+            demoRow.innerHTML = `<span>Total Visitors</span><span>${d.adultCount + d.childCount} (${d.adultCount}A / ${d.childCount}C)</span>`;
+            itemsContainer.appendChild(demoRow);
+        }
+    }
+
+    const qrContainer = document.getElementById('qr-container');
+    const qrImg = document.getElementById('receipt-qr');
+    const bUp = String(d.billId || '').toUpperCase();
+    const needsQr = bUp.startsWith('FF-') || bUp.startsWith('OUT-') || bUp.startsWith('ADD-') || bUp.startsWith('B-FF') || bUp.startsWith('B-OUT') || bUp.startsWith('B-ADD');
+
+    const modal = document.getElementById('receipt-modal');
+    if (modal) modal.classList.remove('hidden');
+
+    if (qrContainer && qrImg && needsQr) {
+        qrContainer.classList.remove('hidden');
+        let printed = false;
+        const triggerPrint = () => {
+            if (printed) return;
+            printed = true;
+            setTimeout(() => window.print(), 150);
+        };
+        qrImg.onload = triggerPrint;
+        qrImg.onerror = triggerPrint;
+        qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(d.billId)}`;
+        setTimeout(triggerPrint, 800);
+    } else {
+        if (qrContainer) qrContainer.classList.add('hidden');
+        setTimeout(() => window.print(), 150);
+    }
+};
+
+window.closeReceiptModal = function() {
+    const modal = document.getElementById('receipt-modal');
+    if (modal) modal.classList.add('hidden');
+};
 
 function getCurrentFilteredTransactions() {
     return latestFilteredList.length > 0 ? latestFilteredList : allTransactions;
@@ -614,3 +761,101 @@ window.setTimeframeQuickFilter = function(tf) {
 
     applyFilters();
 };
+
+// --- Admin-Only Delete Bill Logic (Passcode: KURUNJIFUNWORLD) ---
+window.openDeleteBillModal = function(billId) {
+    if (!currentSession || (currentSession.role !== 'SUPER_ADMIN' && currentSession.role !== 'ADMIN')) {
+        alert('Only Admin login can delete bills.');
+        return;
+    }
+    const txn = txByIdMap[billId] || allTransactions.find(t => t.id === billId);
+    if (!txn) return;
+
+    document.getElementById('delete-txn-id').value = txn.id;
+    document.getElementById('delete-display-id').textContent = txn.id;
+
+    const amt = parseFloat(txn.amount) || 0;
+    const pts = parseFloat(txn.points) || 0;
+    const parts = [];
+    if (amt > 0) parts.push(`₹${amt.toLocaleString('en-IN')}`);
+    if (pts > 0) parts.push(`●${pts} pts`);
+    document.getElementById('delete-display-amt').textContent = parts.join(' / ') || '₹0';
+
+    let cDisp = txn.customerName || 'Walk-in Guest';
+    if (txn.cardNumber) cDisp += ` (Card: ${txn.cardNumber})`;
+    if (txn.date) cDisp += ` • ${formatDisplayDate(txn.date)}`;
+    document.getElementById('delete-display-cust').textContent = cDisp;
+
+    const passInput = document.getElementById('delete-passcode');
+    if (passInput) {
+        passInput.value = '';
+        passInput.type = 'password';
+    }
+    const eyeIcon = document.getElementById('toggle-delete-pass-icon');
+    if (eyeIcon) eyeIcon.textContent = 'visibility';
+    const reasonInput = document.getElementById('delete-reason');
+    if (reasonInput) reasonInput.value = '';
+    const errBox = document.getElementById('delete-error');
+    if (errBox) errBox.classList.add('hidden');
+
+    document.getElementById('delete-bill-modal').classList.remove('hidden');
+};
+
+window.closeDeleteBillModal = function() {
+    const modal = document.getElementById('delete-bill-modal');
+    if (modal) modal.classList.add('hidden');
+};
+
+document.addEventListener('DOMContentLoaded', () => {
+    const delForm = document.getElementById('delete-bill-form');
+    if (!delForm) return;
+    delForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!currentSession || (currentSession.role !== 'SUPER_ADMIN' && currentSession.role !== 'ADMIN')) {
+            alert('Only Admin login can delete bills.');
+            return;
+        }
+        const btn = document.getElementById('delete-submit-btn');
+        const errBox = document.getElementById('delete-error');
+        const txnId = document.getElementById('delete-txn-id').value;
+        const passcode = document.getElementById('delete-passcode').value.trim();
+        const reason = document.getElementById('delete-reason').value.trim();
+
+        if (errBox) errBox.classList.add('hidden');
+
+        if (passcode !== 'KURUNJIFUNWORLD') {
+            if (errBox) {
+                errBox.textContent = 'Invalid Admin Security Passcode.';
+                errBox.classList.remove('hidden');
+            }
+            return;
+        }
+
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<span class="material-symbols-outlined animate-spin text-base">progress_activity</span> Deleting...';
+        }
+
+        try {
+            const res = await deleteBillTransaction({ transactionId: txnId, passcode, reason });
+            if (res && res.status === 'success') {
+                allTransactions = allTransactions.filter(t => String(t.id) !== String(txnId));
+                closeDeleteBillModal();
+                applyFilters();
+                try { await loadHistory(); } catch(e) {}
+            } else {
+                throw new Error((res && res.message) || 'Failed to delete bill.');
+            }
+        } catch (err) {
+            if (errBox) {
+                errBox.textContent = err.message;
+                errBox.classList.remove('hidden');
+            }
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = '<span class="material-symbols-outlined text-base">delete</span><span>Delete Permanently</span>';
+            }
+        }
+    });
+});

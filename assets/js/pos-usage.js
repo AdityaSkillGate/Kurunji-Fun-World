@@ -71,7 +71,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const rm = document.getElementById('review-modal');
         if (rm) rm.classList.add('hidden');
     });
-    onEl('review-confirm-btn', 'click', executeOrder);
+    onEl('review-confirm-btn', 'click', processMultiUsage);
     onEl('clear-cart-btn', 'click', () => {
         if (confirm("Clear all items from this transaction?")) {
             cart = [];
@@ -347,7 +347,9 @@ async function processMultiUsage() {
     if (btn) btn.disabled = true;
     if (spinner) { spinner.classList.remove('hidden'); spinner.classList.add('animate-spin'); }
     
+    const billDate = typeof POSBillDate !== 'undefined' ? POSBillDate.getDateISO() : new Date().toLocaleDateString('en-CA');
     const payload = {
+        billDate,
         walletId: currentWallet,
         customerId: currentCustomerId,
         games: cart.map(item => ({
@@ -451,8 +453,7 @@ function showResultModal(isSuccess, data) {
 }
 
 // Global window exports
-window.handleUsageSubmit = handleUsageSubmit;
-window.executeUsage = executeUsage;
-window.addToCart = addToCart;
-window.updateCartQty = updateCartQty;
+window.processMultiUsage = processMultiUsage;
 window.removeFromCart = removeFromCart;
+window.updateDemographics = updateDemographics;
+window.validateDemographics = validateDemographics;

@@ -4,7 +4,7 @@
  * Kurunji Fun World Staff POS
  */
 
-const OWNER_WHATSAPP_NUMBER = "919655182000"; // +91 97511 82000
+const OWNER_WHATSAPP_NUMBER = "919655182000"; // +91 96551 82000
 const PARK_LOCATION_ADDRESS = "Kurunji Fun World, 5/1, Moonjikkal, Kodaikanal-624101";
 
 const POSShare = {
@@ -79,6 +79,8 @@ const POSShare = {
         }
 
         const staffEmail = sessionStorage.getItem('adminEmail') || (typeof currentSession !== 'undefined' && currentSession ? currentSession.email : 'staff');
+        const durEl = document.getElementById('receipt-duration');
+        const duration = durEl ? durEl.textContent.trim() : '';
 
         return {
             date: dateEl ? dateEl.textContent.trim() : new Date().toLocaleString('en-IN'),
@@ -88,6 +90,7 @@ const POSShare = {
             card: cardEl ? cardEl.textContent.trim() : '',
             addedPoints: addedEl ? addedEl.textContent.trim() : '',
             balance: balEl ? balEl.textContent.trim() : '',
+            duration: duration,
             customerName: custNameEl && custNameEl.value.trim() ? custNameEl.value.trim() : 'Walk-in Guest',
             customerPhone: custPhoneEl && custPhoneEl.value.trim() ? custPhoneEl.value.trim().replace(/[^0-9]/g, '') : '',
             adultCount: adultCount,
@@ -110,6 +113,7 @@ const POSShare = {
         msg += `👤 *Customer:* ${d.customerName}\n`;
         if (d.customerPhone) msg += `📱 *Mobile:* +91 ${d.customerPhone}\n`;
         if (d.card) msg += `💳 *Card No:* ${d.card}\n`;
+        if (d.duration) msg += `⏱️ *Play Hours:* ${d.duration}\n`;
         if (d.adultCount > 0 || d.childCount > 0) {
             msg += `👥 *Visitors:* ${d.adultCount} Adult(s), ${d.childCount} Child(ren)\n`;
         }
@@ -137,7 +141,7 @@ const POSShare = {
     },
 
     /**
-     * Formats Single Bill as an Executive Record for the OWNER (+91 97511 82000)
+     * Formats Single Bill as an Executive Record for the OWNER (+91 96551 82000)
      */
     formatBillForOwner(billData) {
         const d = billData || this.getActiveReceiptData();
@@ -167,6 +171,7 @@ const POSShare = {
         msg += `🧾 *Bill No:* ${d.billId}\n`;
         msg += `📅 *Date & Time:* ${d.date}\n`;
         msg += `💳 *Floor Name:* ${floorName}\n`;
+        if (d.duration) msg += `⏱️ *Play Hours:* ${d.duration}\n`;
         msg += `👥 *Visitors:* ${adultCount} Adult(s), ${childCount} Child(ren)\n`;
         msg += `💵 *TOTAL COLLECTED:* *${totalFormatted}*\n`;
         msg += `💳 *Payment Mode:* ${d.mode || 'Cash'}\n`;
@@ -276,6 +281,18 @@ const POSShare = {
             ctx.fillStyle = "#2563eb";
             ctx.font = "bold 12px monospace";
             ctx.fillText(d.card, width - 24, y);
+        }
+
+        if (d.duration) {
+            y += 19;
+            ctx.textAlign = "left";
+            ctx.fillStyle = "#64748b";
+            ctx.font = "11px sans-serif";
+            ctx.fillText("Play Hours:", 24, y);
+            ctx.textAlign = "right";
+            ctx.fillStyle = "#ea580c";
+            ctx.font = "bold 11px sans-serif";
+            ctx.fillText(d.duration, width - 24, y);
         }
 
         // Items Section
@@ -467,7 +484,7 @@ const POSShare = {
 
                         <button type="button" id="share-owner-wa-btn" style="margin-top: 15px; background-color: #fef3c7; color: #78350f; border: 1px solid #fcd34d;" class="w-full hover:bg-amber-100 font-bold py-2.5 rounded-xl flex items-center justify-center gap-2 transition-colors">
                             <span class="material-symbols-outlined text-lg text-amber-600">verified_user</span>
-                            <span>Send to Owner (+91 97511 82000)</span>
+                            <span>Send to Owner (+91 96551 82000)</span>
                         </button>
                         
                         <button type="button" id="share-text-wa-btn" style="background-color: #059669; color: #ffffff;" class="w-full hover:bg-emerald-700 font-bold py-3 rounded-xl flex items-center justify-center gap-2 shadow transition-colors">
@@ -578,7 +595,7 @@ const POSShare = {
     },
 
     // =========================================================================
-    // MULTI-PERIOD BUSINESS REPORTING ENGINE (Owner WhatsApp: +91 97511 82000)
+    // MULTI-PERIOD BUSINESS REPORTING ENGINE (Owner WhatsApp: +91 96551 82000)
     // =========================================================================
 
     /**
@@ -662,29 +679,46 @@ const POSShare = {
             }
 
             // Department categorization
-            const typeStr = String(tx.type || tx.id || '');
-            if (typeStr.includes('Recharge') || typeStr.startsWith('B-GF-REC') || typeStr.startsWith('TXN-')) {
+            const typeStr = String(tx.type || '');
+            const idStr = String(tx.id || '').toUpperCase();
+            if (typeStr.includes('Recharge') || idStr.startsWith('GF-') || idStr.startsWith('B-GF-REC') || idStr.startsWith('TXN-')) {
                 depts["Ground Floor (Recharge)"].count++;
                 depts["Ground Floor (Recharge)"].revenue += amt;
-            } else if (typeStr.includes('First Floor') || typeStr.startsWith('B-FF')) {
+            } else if (typeStr.includes('First Floor') || typeStr.includes('FirstFloor') || idStr.startsWith('FF-') || idStr.startsWith('B-FF')) {
                 depts["First Floor (Passes)"].count++;
                 depts["First Floor (Passes)"].revenue += amt;
-            } else if (typeStr.includes('Outdoor') || typeStr.startsWith('B-OUT')) {
+            } else if (typeStr.includes('Outdoor') || idStr.startsWith('OUT-') || idStr.startsWith('B-OUT')) {
                 depts["Outdoor Rides"].count++;
                 depts["Outdoor Rides"].revenue += amt;
-            } else if (typeStr.includes('Add-on') || typeStr.startsWith('B-ADD')) {
+            } else if (typeStr.includes('Add-on') || typeStr.includes('Addons') || idStr.startsWith('ADD-') || idStr.startsWith('B-ADD')) {
                 depts["Retail / Add-ons"].count++;
                 depts["Retail / Add-ons"].revenue += amt;
-            } else if (typeStr.includes('Usage') || typeStr.startsWith('B-GF-USE')) {
+            } else if (typeStr.includes('Usage') || idStr.startsWith('USE-') || idStr.startsWith('B-GF-USE')) {
                 depts["Game Points Usage"].count++;
                 depts["Game Points Usage"].points += pts;
             }
 
-            // Payment Mode
-            if (mode.includes('CASH')) paymentModes["Cash"] += amt;
-            else if (mode.includes('UPI')) paymentModes["UPI"] += amt;
-            else if (mode.includes('CARD')) paymentModes["Card"] += amt;
-            else paymentModes["Online / Other"] += amt;
+            // Payment Mode (Supports single modes & split modes like "UPI ₹1000 + Cash ₹500")
+            const splitRegex = /(CASH|UPI|GPAY|CARD|ONLINE)\s*₹?\s*([0-9]+(?:\.[0-9]+)?)/gi;
+            let splitMatches = [];
+            let m;
+            while ((m = splitRegex.exec(mode)) !== null) {
+                splitMatches.push({ key: m[1].toUpperCase(), val: parseFloat(m[2]) || 0 });
+            }
+
+            if (splitMatches.length > 0 && mode.includes('+')) {
+                splitMatches.forEach(part => {
+                    if (part.key === 'CASH') paymentModes["Cash"] += part.val;
+                    else if (part.key === 'UPI' || part.key === 'GPAY') paymentModes["UPI"] += part.val;
+                    else if (part.key === 'CARD') paymentModes["Card"] += part.val;
+                    else paymentModes["Online / Other"] += part.val;
+                });
+            } else {
+                if (mode.includes('CASH')) paymentModes["Cash"] += amt;
+                else if (mode.includes('UPI') || mode.includes('GPAY')) paymentModes["UPI"] += amt;
+                else if (mode.includes('CARD')) paymentModes["Card"] += amt;
+                else paymentModes["Online / Other"] += amt;
+            }
         });
 
         return {
@@ -871,7 +905,7 @@ const POSShare = {
     },
 
     /**
-     * Share Custom Filtered Summary to Owner (+91 97511 82000)
+     * Share Custom Filtered Summary to Owner (+91 96551 82000)
      */
     shareFilteredSummaryToOwner(transactions, filterName = "Custom Period") {
         const summary = this.compileSummary(transactions, filterName);
@@ -900,5 +934,271 @@ document.addEventListener('DOMContentLoaded', () => {
     POSShare.initReceiptButtons();
     if (document.getElementById('report-tab-today')) {
         POSShare.switchDashboardReportPeriod('today');
+    }
+});
+
+
+/**
+ * Shared 2-Way Split Payment Controller for all POS Billing Pages
+ */
+window.POSSplitPayment = (function() {
+    let getTotalCallback = () => 0;
+
+    function selectCard(card) {
+        if (!card) return;
+        const radio = card.querySelector('input[type="radio"]');
+        if (radio && radio.disabled) return;
+
+        document.querySelectorAll('.payment-method-card').forEach(c => {
+            c.classList.remove('border-primary', 'bg-blue-50/70', 'text-primary');
+            c.classList.add('border-slate-200', 'text-slate-700');
+            const r = c.querySelector('input[type="radio"]');
+            if (r) r.checked = false;
+        });
+
+        card.classList.remove('border-slate-200', 'text-slate-700');
+        card.classList.add('border-primary', 'bg-blue-50/70', 'text-primary');
+        if (radio) radio.checked = true;
+
+        const splitBox = document.getElementById('split-payment-box');
+        const mode = card.dataset.mode || (radio ? radio.value : '');
+        if (splitBox) {
+            if (mode === 'Split') {
+                splitBox.classList.remove('hidden');
+                prefillDefaultSplit();
+                syncTotal();
+            } else {
+                splitBox.classList.add('hidden');
+            }
+        }
+    }
+
+    function prefillDefaultSplit() {
+        const total = parseFloat(getTotalCallback()) || 0;
+        const amt1El = document.getElementById('split-amt-1');
+        const amt2El = document.getElementById('split-amt-2');
+        if (!amt1El || !amt2El) return;
+
+        const a1 = parseFloat(amt1El.value);
+        const a2 = parseFloat(amt2El.value);
+        if ((isNaN(a1) || a1 === 0) && (isNaN(a2) || a2 === 0) && total > 0) {
+            const half1 = Math.round(total / 2);
+            amt1El.value = half1;
+            amt2El.value = Math.max(0, total - half1);
+        }
+    }
+
+    function onSplitInputChanged(sourceIdx) {
+        const total = parseFloat(getTotalCallback()) || 0;
+        const amt1El = document.getElementById('split-amt-1');
+        const amt2El = document.getElementById('split-amt-2');
+        if (!amt1El || !amt2El) return;
+
+        if (sourceIdx === 1) {
+            const v1 = parseFloat(amt1El.value);
+            if (!isNaN(v1) && v1 >= 0 && v1 <= total) {
+                amt2El.value = Math.round((total - v1) * 100) / 100;
+            }
+        } else if (sourceIdx === 2) {
+            const v2 = parseFloat(amt2El.value);
+            if (!isNaN(v2) && v2 >= 0 && v2 <= total) {
+                amt1El.value = Math.round((total - v2) * 100) / 100;
+            }
+        }
+        syncTotal();
+    }
+
+    function syncTotal() {
+        const total = parseFloat(getTotalCallback()) || 0;
+        const totalLbl = document.getElementById('split-total-label');
+        const badge = document.getElementById('split-status-badge');
+        const amt1El = document.getElementById('split-amt-1');
+        const amt2El = document.getElementById('split-amt-2');
+        if (!amt1El || !amt2El) return;
+
+        if (totalLbl) totalLbl.textContent = `₹${total}`;
+        const a1 = parseFloat(amt1El.value) || 0;
+        const a2 = parseFloat(amt2El.value) || 0;
+        const sum = Math.round((a1 + a2) * 100) / 100;
+        const diff = Math.round((total - sum) * 100) / 100;
+
+        if (badge) {
+            if (total <= 0) {
+                badge.textContent = 'Select items first';
+                badge.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-600';
+            } else if (Math.abs(diff) <= 0.01 && a1 > 0 && a2 > 0) {
+                badge.textContent = 'Matched ✓';
+                badge.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-green-100 text-green-700';
+            } else if (diff > 0) {
+                badge.textContent = `Remaining: ₹${diff}`;
+                badge.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800';
+            } else {
+                badge.textContent = `Excess: ₹${Math.abs(diff)}`;
+                badge.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-red-100 text-red-700';
+            }
+        }
+    }
+
+    function init(getTotalFn) {
+        if (typeof getTotalFn === 'function') getTotalCallback = getTotalFn;
+
+        document.querySelectorAll('.payment-method-card').forEach(card => {
+            if (card.dataset.splitBound) return;
+            card.dataset.splitBound = '1';
+            card.addEventListener('click', function() {
+                selectCard(this);
+            });
+        });
+
+        const a1 = document.getElementById('split-amt-1');
+        const a2 = document.getElementById('split-amt-2');
+        if (a1 && !a1.dataset.splitBound) {
+            a1.dataset.splitBound = '1';
+            a1.addEventListener('input', () => onSplitInputChanged(1));
+        }
+        if (a2 && !a2.dataset.splitBound) {
+            a2.dataset.splitBound = '1';
+            a2.addEventListener('input', () => onSplitInputChanged(2));
+        }
+
+        const m1 = document.getElementById('split-mode-1');
+        const m2 = document.getElementById('split-mode-2');
+        if (m1 && !m1.dataset.splitBound) {
+            m1.dataset.splitBound = '1';
+            m1.addEventListener('change', () => {
+                if (m2 && m1.value === m2.value) {
+                    const alt = ['Cash', 'UPI', 'Card', 'Online'].find(x => x !== m1.value);
+                    if (alt) m2.value = alt;
+                }
+            });
+        }
+        if (m2 && !m2.dataset.splitBound) {
+            m2.dataset.splitBound = '1';
+            m2.addEventListener('change', () => {
+                if (m1 && m2.value === m1.value) {
+                    const alt = ['UPI', 'Cash', 'Card', 'Online'].find(x => x !== m2.value);
+                    if (alt) m1.value = alt;
+                }
+            });
+        }
+    }
+
+    function resolvePayment(payableTotal) {
+        const total = parseFloat(payableTotal !== undefined ? payableTotal : getTotalCallback()) || 0;
+        const checked = document.querySelector('input[name="payment-method"]:checked');
+        const mode = checked ? checked.value : 'Cash';
+
+        if (mode !== 'Split') {
+            return {
+                valid: true,
+                paymentMethod: mode,
+                paymentSplits: [{ method: mode, amount: total }]
+            };
+        }
+
+        const m1 = document.getElementById('split-mode-1')?.value || 'UPI';
+        const m2 = document.getElementById('split-mode-2')?.value || 'Cash';
+        const a1 = parseFloat(document.getElementById('split-amt-1')?.value) || 0;
+        const a2 = parseFloat(document.getElementById('split-amt-2')?.value) || 0;
+
+        if (m1 === m2) {
+            return { valid: false, error: 'Please select two different payment methods for Split Payment (e.g., UPI + Cash).' };
+        }
+        if (a1 <= 0 || a2 <= 0) {
+            return { valid: false, error: 'Please enter valid positive amounts for both split payment methods.' };
+        }
+        const sum = Math.round((a1 + a2) * 100) / 100;
+        if (Math.abs(sum - total) > 0.01) {
+            return { valid: false, error: `Split payment amounts (₹${sum}) must match Total Payable (₹${total}).` };
+        }
+
+        return {
+            valid: true,
+            paymentMethod: `${m1} ₹${a1} + ${m2} ₹${a2}`,
+            paymentSplits: [
+                { method: m1, amount: a1 },
+                { method: m2, amount: a2 }
+            ]
+        };
+    }
+
+    return { init, syncTotal, resolvePayment, selectCard };
+})();
+
+/**
+ * Shared Bill Date Picker Helper (Today default, customizable per bill across all floors)
+ */
+window.POSBillDate = (function() {
+    function getTodayISO() {
+        try {
+            return new Date().toLocaleDateString('en-CA');
+        } catch (e) {
+            return new Date().toISOString().split('T')[0];
+        }
+    }
+
+    function updateBadge(inputEl, badgeEl) {
+        if (!badgeEl) return;
+        const val = inputEl ? inputEl.value : getTodayISO();
+        const isToday = !val || val === getTodayISO();
+        badgeEl.textContent = isToday ? 'Today' : 'Custom Date';
+        badgeEl.className = 'pos-date-badge ' + (isToday ? 'pos-date-badge--today' : 'pos-date-badge--custom');
+    }
+
+    function init(inputId = 'bill-date', badgeId = 'bill-date-badge') {
+        const inputEl = document.getElementById(inputId);
+        const badgeEl = document.getElementById(badgeId);
+        if (!inputEl) return null;
+
+        if (!inputEl.value) {
+            inputEl.value = getTodayISO();
+        }
+        updateBadge(inputEl, badgeEl);
+
+        if (!inputEl.dataset.billDateBound) {
+            inputEl.dataset.billDateBound = '1';
+            const handler = () => updateBadge(inputEl, badgeEl);
+            inputEl.addEventListener('change', handler);
+            inputEl.addEventListener('input', handler);
+        }
+        return inputEl;
+    }
+
+    function getDateISO(inputId = 'bill-date') {
+        const inputEl = document.getElementById(inputId);
+        const val = inputEl ? String(inputEl.value || '').trim() : '';
+        return /^\d{4}-\d{2}-\d{2}$/.test(val) ? val : getTodayISO();
+    }
+
+    function getFormattedDate(inputId = 'bill-date') {
+        const iso = getDateISO(inputId);
+        const parts = iso.split('-');
+        if (parts.length !== 3) return iso;
+        const dt = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+        return dt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    }
+
+    function getFormattedDateTime(inputId = 'bill-date') {
+        const iso = getDateISO(inputId);
+        const parts = iso.split('-');
+        const now = new Date();
+        if (parts.length !== 3) return now.toLocaleString('en-IN');
+        const dt = new Date(
+            parseInt(parts[0], 10),
+            parseInt(parts[1], 10) - 1,
+            parseInt(parts[2], 10),
+            now.getHours(),
+            now.getMinutes(),
+            now.getSeconds()
+        );
+        return dt.toLocaleString('en-IN');
+    }
+
+    return { init, getTodayISO, getDateISO, getFormattedDate, getFormattedDateTime };
+})();
+
+document.addEventListener('DOMContentLoaded', () => {
+    if (document.getElementById('bill-date')) {
+        window.POSBillDate.init();
     }
 });

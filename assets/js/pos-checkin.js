@@ -6,6 +6,15 @@
 let currentOrder = null;
 let html5QrCode = null;
 let cameraActive = false;
+let isProcessingScan = false;
+let isCameraTransitioning = false;
+
+function extractQRCode(rawText) {
+    const clean = String(rawText || '').trim().toUpperCase();
+    if (!clean) return '';
+    const match = clean.match(/(?:B-FF|B-OUT|B-ADD|B-GF-REC|B-GF-USE|B-GF|FF|OUT|ADD|GF|USE|BK|WAL|KF)-[A-Z0-9-]+/);
+    return match ? match[0] : clean.replace(/[\r\n\t]+/g, '');
+}
 
 document.addEventListener('DOMContentLoaded', async () => {
     // 1. Enforce Auth
@@ -24,9 +33,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (form) {
         form.addEventListener('submit', async (e) => {
             e.preventDefault();
-            const code = qrInput.value.trim().toUpperCase();
-            if(!code) return;
-            
+            const code = extractQRCode(qrInput ? qrInput.value : '');
+            if (!code) return;
             await handleScan(code);
         });
     }
@@ -38,6 +46,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const toggleBtn = document.getElementById('toggle-camera-btn');
     if (toggleBtn) {
         toggleBtn.addEventListener('click', async () => {
+            if (isCameraTransitioning) return;
             if (cameraActive) {
                 await stopCamera();
             } else {
@@ -45,9 +54,43 @@ document.addEventListener('DOMContentLoaded', async () => {
             }
         });
     }
+
+    // 3. Scan from Image File fallback
+    const scanImageBtn = document.getElementById('scan-image-btn');
+    const qrFileInput = document.getElementById('qr-file-input');
+    if (scanImageBtn && qrFileInput) {
+        scanImageBtn.addEventListener('click', () => qrFileInput.click());
+        qrFileInput.addEventListener('change', async (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            const errorBox = document.getElementById('scan-error');
+            if (errorBox) errorBox.classList.add('hidden');
+            try {
+                if (cameraActive) await stopCamera();
+                if (!window.Html5Qrcode) throw new Error('QR Scanner library not loaded.');
+                const scanner = new Html5Qrcode('reader', { verbose: false });
+                const decoded = await scanner.scanFile(file, false);
+                try { scanner.clear(); } catch (_) {}
+                const code = extractQRCode(decoded);
+                if (qrInput) qrInput.value = code;
+                await handleScan(code);
+            } catch (err) {
+                if (errorBox) {
+                    errorBox.textContent = 'Could not detect a valid QR code in that image. Please try another photo or enter the Bill No manually.';
+                    errorBox.classList.remove('hidden');
+                }
+            } finally {
+                qrFileInput.value = '';
+            }
+        });
+    }
 });
 
-async function handleScan(code) {
+async function handleScan(rawCode) {
+    const code = extractQRCode(rawCode);
+    if (!code || isProcessingScan) return;
+    isProcessingScan = true;
+
     const errorBox = document.getElementById('scan-error');
     if (errorBox) errorBox.classList.add('hidden');
     
@@ -83,6 +126,8 @@ async function handleScan(code) {
             qrInput.value = "";
             qrInput.focus();
         }
+    } finally {
+        isProcessingScan = false;
     }
 }
 
@@ -141,9 +186,9 @@ function showBookingInfo(data) {
     }
     
     // Add member counts if applicable
-    let adultCount = 0;
-    let childCount = 0;
-    if (data.items) {
+    let adultCount = parseInt(data.adultCount) || 0;
+    let childCount = parseInt(data.childCount) || 0;
+    if (adultCount === 0 && childCount === 0 && data.items) {
         data.items.forEach(item => {
             if (item.visitorType === "Adult") adultCount += parseInt(item.qty || 0);
             if (item.visitorType === "Child") childCount += parseInt(item.qty || 0);
@@ -206,6 +251,9 @@ function resetView() {
 // Camera Scanner Logic using Html5Qrcode core API
 // -------------------------------------------------------------
 async function startCamera() {
+    if (isCameraTransitioning) return;
+    isCameraTransitioning = true;
+
     const toggleBtn = document.getElementById('toggle-camera-btn');
     const readerDiv = document.getElementById('reader');
     const errorBox = document.getElementById('scan-error');
@@ -216,27 +264,40 @@ async function startCamera() {
             errorBox.textContent = "QR Scanner library not loaded. Please check internet connection.";
             errorBox.classList.remove('hidden');
         }
+        isCameraTransitioning = false;
         return;
     }
 
     try {
-        if (readerDiv) readerDiv.classList.remove('hidden');
+        if (readerDiv) {
+            readerDiv.innerHTML = '';
+            readerDiv.classList.remove('hidden');
+        }
         if (toggleBtn) {
             toggleBtn.disabled = true;
             toggleBtn.innerHTML = '<span class="material-symbols-outlined animate-spin text-base">progress_activity</span><span>Starting camera...</span>';
         }
 
-        if (!html5QrCode) {
-            html5QrCode = new Html5Qrcode("reader");
+        if (html5QrCode) {
+            try { await stopCamera(); } catch (_) {}
+            if (readerDiv) readerDiv.classList.remove('hidden');
         }
 
+        html5QrCode = new Html5Qrcode("reader", {
+            verbose: false,
+            experimentalFeatures: { useBarCodeDetectorIfSupported: true }
+        });
+
         const config = {
-            fps: 10,
-            qrbox: { width: 250, height: 250 },
-            aspectRatio: 1.0
+            fps: 15,
+            qrbox: (viewfinderWidth, viewfinderHeight) => {
+                const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
+                const size = Math.max(140, Math.floor(minEdge * 0.72));
+                return { width: size, height: size };
+            }
         };
 
-        // Attempt 1: Try environment camera directly
+        // Attempt 1: Back / environment camera
         try {
             await html5QrCode.start(
                 { facingMode: "environment" },
@@ -246,7 +307,6 @@ async function startCamera() {
             );
         } catch (envErr) {
             console.warn("Direct environment camera request failed, enumerating cameras:", envErr);
-            // Attempt 2: Query camera devices
             const cameras = await Html5Qrcode.getCameras();
             if (cameras && cameras.length > 0) {
                 const backCam = cameras.find(c => c.label && (c.label.toLowerCase().includes('back') || c.label.toLowerCase().includes('rear') || c.label.toLowerCase().includes('environment')));
@@ -258,7 +318,6 @@ async function startCamera() {
                     onScanFailure
                 );
             } else {
-                // Attempt 3: User facing camera
                 await html5QrCode.start(
                     { facingMode: "user" },
                     config,
@@ -271,17 +330,20 @@ async function startCamera() {
         cameraActive = true;
         if (toggleBtn) {
             toggleBtn.disabled = false;
-            toggleBtn.className = "bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-4 rounded-lg flex items-center gap-2 mx-auto transition-colors shadow-sm";
+            toggleBtn.className = "bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-4 rounded-lg flex items-center gap-2 transition-colors shadow-sm";
             toggleBtn.innerHTML = '<span class="material-symbols-outlined">videocam_off</span><span>Stop Camera</span>';
         }
     } catch (err) {
         console.error("Camera startup error:", err);
         if (errorBox) {
-            errorBox.textContent = "Camera access error: " + (err.message || err);
+            errorBox.textContent = "Camera access error: " + (err.message || err) + ". You can also use 'Scan QR Image' or type the Bill No.";
             errorBox.classList.remove('hidden');
         }
+        isCameraTransitioning = false;
         await stopCamera();
+        return;
     }
+    isCameraTransitioning = false;
 }
 
 async function stopCamera() {
@@ -293,10 +355,12 @@ async function stopCamera() {
             if (html5QrCode.isScanning) {
                 await html5QrCode.stop();
             }
-            html5QrCode.clear();
         } catch (e) {
             console.warn("Camera stop error:", e);
         }
+        try {
+            html5QrCode.clear();
+        } catch (e) {}
         html5QrCode = null;
     }
 
@@ -308,18 +372,25 @@ async function stopCamera() {
 
     if (toggleBtn) {
         toggleBtn.disabled = false;
-        toggleBtn.className = "bg-slate-800 hover:bg-slate-900 text-white font-bold py-2 px-4 rounded-lg flex items-center gap-2 mx-auto transition-colors shadow-sm";
+        toggleBtn.className = "bg-slate-800 hover:bg-slate-900 text-white font-bold py-2 px-4 rounded-lg flex items-center gap-2 transition-colors shadow-sm";
         toggleBtn.innerHTML = '<span class="material-symbols-outlined">photo_camera</span><span>Use Mobile Camera</span>';
     }
 }
 
+let isScanLock = false;
 async function onScanSuccess(decodedText, decodedResult) {
-    const qrInput = document.getElementById('qr-input');
-    if (qrInput) qrInput.value = decodedText;
-    await stopCamera();
-    const form = document.getElementById('qr-form');
-    if (form) {
-        form.dispatchEvent(new Event('submit'));
+    if (isScanLock) return;
+    const code = extractQRCode(decodedText);
+    if (!code) return;
+
+    isScanLock = true;
+    try {
+        const qrInput = document.getElementById('qr-input');
+        if (qrInput) qrInput.value = code;
+        await stopCamera();
+        await handleScan(code);
+    } finally {
+        setTimeout(() => { isScanLock = false; }, 800);
     }
 }
 

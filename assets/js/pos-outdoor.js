@@ -81,41 +81,45 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Payment Method Selection
-    function selectOutdoorPaymentMethod(card) {
-        if (!card) return;
-        const radio = card.querySelector('input[type="radio"]');
-        if (radio && radio.disabled) return;
+    // Payment Method Selection (Single & 2-Way Split)
+    if (typeof POSSplitPayment !== 'undefined') {
+        POSSplitPayment.init(() => {
+            const totalCost = cart.reduce((sum, item) => sum + item.total, 0);
+            return Math.max(0, totalCost - appliedDiscount);
+        });
+        window.setOutdoorPaymentMode = function(mode) {
+            const card = document.querySelector(`.payment-method-card[data-mode="${mode}"]`);
+            if (card) POSSplitPayment.selectCard(card);
+        };
+    } else {
+        function selectOutdoorPaymentMethod(card) {
+            if (!card) return;
+            const radio = card.querySelector('input[type="radio"]');
+            if (radio && radio.disabled) return;
 
-        document.querySelectorAll('.payment-method-card').forEach(c => {
-            c.classList.remove('border-primary', 'bg-blue-50/70', 'text-primary');
-            c.classList.add('border-slate-200', 'text-slate-700');
-            const r = c.querySelector('input[type="radio"]');
-            if (r) r.checked = false;
+            document.querySelectorAll('.payment-method-card').forEach(c => {
+                c.classList.remove('border-primary', 'bg-blue-50/70', 'text-primary');
+                c.classList.add('border-slate-200', 'text-slate-700');
+                const r = c.querySelector('input[type="radio"]');
+                if (r) r.checked = false;
+            });
+
+            card.classList.remove('border-slate-200', 'text-slate-700');
+            card.classList.add('border-primary', 'bg-blue-50/70', 'text-primary');
+            if (radio) radio.checked = true;
+        }
+
+        document.querySelectorAll('.payment-method-card').forEach(card => {
+            card.addEventListener('click', function(e) {
+                selectOutdoorPaymentMethod(this);
+            });
         });
 
-        card.classList.remove('border-slate-200', 'text-slate-700');
-        card.classList.add('border-primary', 'bg-blue-50/70', 'text-primary');
-        if (radio) radio.checked = true;
-    }
-
-    document.querySelectorAll('.payment-method-card').forEach(card => {
-        card.addEventListener('click', function(e) {
-            selectOutdoorPaymentMethod(this);
-        });
-    });
-
-    document.querySelectorAll('input[name="payment-method"]').forEach(radio => {
-        radio.addEventListener('change', function() {
-            const card = this.closest('.payment-method-card');
+        window.setOutdoorPaymentMode = function(mode) {
+            const card = document.querySelector(`.payment-method-card[data-mode="${mode}"]`);
             if (card) selectOutdoorPaymentMethod(card);
-        });
-    });
-
-    window.setOutdoorPaymentMode = function(mode) {
-        const card = document.querySelector(`.payment-method-card[data-mode="${mode}"]`);
-        if (card) selectOutdoorPaymentMethod(card);
-    };
+        };
+    }
 
     // Coupon Apply
     const applyBtn = document.getElementById('apply-coupon-btn');
@@ -404,6 +408,7 @@ function updateCartUI() {
     const finalTotal = Math.max(0, totalCost - appliedDiscount);
     const tcEl = document.getElementById('total-cost');
     if (tcEl) tcEl.textContent = `₹${finalTotal}`;
+    if (typeof POSSplitPayment !== 'undefined') POSSplitPayment.syncTotal();
 }
 
 /**
@@ -414,6 +419,21 @@ function processBilling() {
     
     let totalCost = cart.reduce((sum, item) => sum + item.total, 0);
     let finalPay = Math.max(0, totalCost - appliedDiscount);
+    const errBox = document.getElementById('cart-error');
+    if (errBox) errBox.classList.add('hidden');
+
+    const payInfo = typeof POSSplitPayment !== 'undefined'
+        ? POSSplitPayment.resolvePayment(finalPay)
+        : { valid: true, paymentMethod: (document.querySelector('input[name="payment-method"]:checked')?.value || 'Cash'), paymentSplits: [] };
+
+    if (!payInfo.valid) {
+        if (errBox) {
+            errBox.textContent = payInfo.error;
+            errBox.classList.remove('hidden');
+        }
+        return;
+    }
+
     let totalAdults = cart.reduce((sum, item) => sum + (item.adultQty || 0), 0);
     let totalChildren = cart.reduce((sum, item) => sum + (item.childQty || 0), 0);
     let totalVisitors = totalAdults + totalChildren;
@@ -436,12 +456,16 @@ function processBilling() {
     
     const customerName = document.getElementById('cust-name') ? document.getElementById('cust-name').value.trim() : "";
     const phone = document.getElementById('cust-phone') ? document.getElementById('cust-phone').value.trim() : "";
-    const paymentRadio = document.querySelector('input[name="payment-method"]:checked');
-    const paymentMethod = paymentRadio ? paymentRadio.value : 'Cash';
+    const paymentMethod = payInfo.paymentMethod;
+    const billDateFmt = typeof POSBillDate !== 'undefined' ? POSBillDate.getFormattedDate() : new Date().toLocaleDateString('en-IN');
 
     const content = `
         <div class="space-y-3.5">
             <div class="bg-green-50/80 border border-green-200/80 p-3.5 rounded-xl text-xs sm:text-sm">
+                <div class="flex justify-between text-slate-700 mb-1">
+                    <span>Bill Date</span>
+                    <strong class="text-slate-900">${billDateFmt}</strong>
+                </div>
                 <div class="flex justify-between text-slate-700 mb-1">
                     <span>Customer</span>
                     <strong class="text-slate-900">${customerName || "Walk-in Guest"}</strong>
@@ -487,25 +511,37 @@ let isOutdoorSubmitting = false;
 async function executeOrder() {
     if (isOutdoorSubmitting) return;
     if (cart.length === 0) return;
-    isOutdoorSubmitting = true;
-    
+
+    const subtotal = cart.reduce((sum, item) => sum + item.total, 0);
+    const finalPay = Math.max(0, subtotal - appliedDiscount);
     const errBox = document.getElementById('cart-error');
     if (errBox) errBox.classList.add('hidden');
+
+    const payInfo = typeof POSSplitPayment !== 'undefined'
+        ? POSSplitPayment.resolvePayment(finalPay)
+        : { valid: true, paymentMethod: (document.querySelector('input[name="payment-method"]:checked')?.value || 'Cash'), paymentSplits: [] };
+
+    if (!payInfo.valid) {
+        if (errBox) {
+            errBox.textContent = payInfo.error;
+            errBox.classList.remove('hidden');
+        }
+        return;
+    }
+
+    isOutdoorSubmitting = true;
     
     const btn = document.getElementById('review-confirm-btn');
     const confirmBtn = document.getElementById('confirm-btn') || document.getElementById('complete-btn');
     const spinner = document.getElementById('review-spinner') || document.getElementById('process-spinner');
     
-    const paymentRadio = document.querySelector('input[name="payment-method"]:checked');
-    const paymentMethod = paymentRadio ? paymentRadio.value : 'Cash';
+    const paymentMethod = payInfo.paymentMethod;
     const customerName = document.getElementById('cust-name') ? document.getElementById('cust-name').value.trim() : "Walk-in Guest";
     const phone = document.getElementById('cust-phone') ? document.getElementById('cust-phone').value.trim() : "";
     
     // Exact calculated demographics from all chosen ride tickets
     const totalAdults = cart.reduce((sum, item) => sum + (item.adultQty || 0), 0);
     const totalChildren = cart.reduce((sum, item) => sum + (item.childQty || 0), 0);
-    const subtotal = cart.reduce((sum, item) => sum + item.total, 0);
-    const finalPay = Math.max(0, subtotal - appliedDiscount);
     const clientTxnId = 'OUT-' + Date.now() + '-' + Math.random().toString(36).substr(2, 5);
     
     if (btn) btn.disabled = true;
@@ -513,10 +549,13 @@ async function executeOrder() {
     if (spinner) { spinner.classList.remove('hidden'); spinner.classList.add('animate-spin'); }
     
     try {
+        const billDate = typeof POSBillDate !== 'undefined' ? POSBillDate.getDateISO() : new Date().toLocaleDateString('en-CA');
         const payload = {
             clientTxnId,
+            billDate,
             items: cart,
             paymentMethod,
+            paymentSplits: payInfo.paymentSplits,
             customerName: customerName || "Walk-in Guest",
             couponCode: document.getElementById("coupon-code") ? document.getElementById("coupon-code").value.trim().toUpperCase() : "",
             phone,
@@ -567,7 +606,8 @@ function showReceipt(response, paymentMethod, totalAdults = 1, totalChildren = 0
         if (el) el.textContent = val;
     };
     
-    setT('receipt-date', new Date().toLocaleString('en-IN'));
+    const billDateStr = typeof POSBillDate !== 'undefined' ? POSBillDate.getFormattedDateTime() : new Date().toLocaleString('en-IN');
+    setT('receipt-date', billDateStr);
     setT('receipt-bill', response.billId || response.bookingId || response.transaction || 'B-OUT-' + Date.now());
     
     let subtotal = cart.reduce((sum, item) => sum + item.total, 0);

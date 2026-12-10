@@ -80,22 +80,26 @@ document.addEventListener('DOMContentLoaded', async () => {
         genCard();
     }
 
-    // Payment Method Selection
-    document.querySelectorAll('.payment-method-card').forEach(card => {
-        card.addEventListener('click', function() {
-            if (this.querySelector('input[disabled]')) return;
-            document.querySelectorAll('.payment-method-card').forEach(c => {
-                c.classList.remove('border-primary', 'bg-blue-50/70', 'text-primary');
-                c.classList.add('border-slate-200', 'text-slate-700');
-                const radio = c.querySelector('input[type="radio"]');
-                if (radio) radio.checked = false;
+    // Payment Method Selection (Single & 2-Way Split)
+    if (typeof POSSplitPayment !== 'undefined') {
+        POSSplitPayment.init(() => selectedPackage ? Math.max(0, parseFloat(selectedPackage.PayAmount) - appliedDiscount) : 0);
+    } else {
+        document.querySelectorAll('.payment-method-card').forEach(card => {
+            card.addEventListener('click', function() {
+                if (this.querySelector('input[disabled]')) return;
+                document.querySelectorAll('.payment-method-card').forEach(c => {
+                    c.classList.remove('border-primary', 'bg-blue-50/70', 'text-primary');
+                    c.classList.add('border-slate-200', 'text-slate-700');
+                    const radio = c.querySelector('input[type="radio"]');
+                    if (radio) radio.checked = false;
+                });
+                this.classList.remove('border-slate-200', 'text-slate-700');
+                this.classList.add('border-primary', 'bg-blue-50/70', 'text-primary');
+                const r = this.querySelector('input[type="radio"]');
+                if (r) r.checked = true;
             });
-            this.classList.remove('border-slate-200', 'text-slate-700');
-            this.classList.add('border-primary', 'bg-blue-50/70', 'text-primary');
-            const r = this.querySelector('input[type="radio"]');
-            if (r) r.checked = true;
         });
-    });
+    }
 
     // Coupon Apply
     const applyBtn = document.getElementById('apply-coupon-btn');
@@ -243,6 +247,7 @@ function selectPackage(pkg, cardElement) {
     
     const errBox = document.getElementById('error-msg');
     if (errBox) errBox.classList.add('hidden');
+    if (typeof POSSplitPayment !== 'undefined') POSSplitPayment.syncTotal();
 }
 
 function handleRechargeSubmit() {
@@ -278,6 +283,18 @@ function handleRechargeSubmit() {
     const totalPoints = parseFloat(selectedPackage.TotalPoints);
     const finalPay = Math.max(0, payAmount - appliedDiscount);
     const finalPoints = totalPoints + appliedBonus;
+
+    const payInfo = typeof POSSplitPayment !== 'undefined'
+        ? POSSplitPayment.resolvePayment(finalPay)
+        : { valid: true, paymentMethod: (document.querySelector('input[name="payment-method"]:checked')?.value || 'Cash'), paymentSplits: [] };
+
+    if (!payInfo.valid) {
+        if (errBox) {
+            errBox.textContent = payInfo.error;
+            errBox.classList.remove('hidden');
+        }
+        return;
+    }
     
     let discountBlock = '';
     if (appliedDiscount > 0) {
@@ -287,13 +304,17 @@ function handleRechargeSubmit() {
         discountBlock += `<div class="flex justify-between text-green-600 font-semibold mb-1 text-sm"><span>Bonus Points</span><span>+●${appliedBonus}</span></div>`;
     }
     
-    const paymentRadio = document.querySelector('input[name="payment-method"]:checked');
-    const paymentMethod = paymentRadio ? paymentRadio.value : 'Cash';
+    const paymentMethod = payInfo.paymentMethod;
+    const billDateFmt = typeof POSBillDate !== 'undefined' ? POSBillDate.getFormattedDate() : new Date().toLocaleDateString('en-IN');
 
     const content = `
         <div class="space-y-4">
             <div class="bg-blue-50 border border-blue-100 p-4 rounded-xl">
                 <div class="text-sm font-bold text-blue-800 mb-2">Ground Floor Recharge Details</div>
+                <div class="flex justify-between text-slate-700 font-medium mb-1 text-sm">
+                    <span>Bill Date</span>
+                    <span class="font-bold text-slate-900">${billDateFmt}</span>
+                </div>
                 <div class="flex justify-between text-slate-700 font-medium mb-1 text-sm">
                     <span>Card Number</span>
                     <span class="font-mono font-bold text-slate-900">${cardNumber}</span>
@@ -334,22 +355,36 @@ let isRechargeSubmitting = false;
 async function executeOrder() {
     if (isRechargeSubmitting) return;
     if (!selectedPackage) return;
-    isRechargeSubmitting = true;
-    
+
+    const payAmount = parseFloat(selectedPackage.PayAmount) || 0;
+    const finalPay = Math.max(0, payAmount - appliedDiscount);
     const errBox = document.getElementById('error-msg');
     if (errBox) errBox.classList.add('hidden');
+
+    const payInfo = typeof POSSplitPayment !== 'undefined'
+        ? POSSplitPayment.resolvePayment(finalPay)
+        : { valid: true, paymentMethod: (document.querySelector('input[name="payment-method"]:checked')?.value || 'Cash'), paymentSplits: [] };
+
+    if (!payInfo.valid) {
+        if (errBox) {
+            errBox.textContent = payInfo.error;
+            errBox.classList.remove('hidden');
+        }
+        return;
+    }
+
+    isRechargeSubmitting = true;
     
     const cardInput = document.getElementById('card-number');
     const nameInput = document.getElementById('cust-name');
     const phoneInput = document.getElementById('cust-phone');
     const emailInput = document.getElementById('cust-email');
-    const paymentRadio = document.querySelector('input[name="payment-method"]:checked');
     
     const cardNumber = cardInput ? cardInput.value.trim() : "";
     const customerName = nameInput ? nameInput.value.trim() : "Walk-in Guest";
     const mobile = phoneInput ? phoneInput.value.trim() : "";
     const email = emailInput ? emailInput.value.trim() : "";
-    const paymentMethod = paymentRadio ? paymentRadio.value : 'Cash';
+    const paymentMethod = payInfo.paymentMethod;
     
     const btn = document.getElementById('review-confirm-btn');
     const completeBtn = document.getElementById('complete-btn');
@@ -369,8 +404,10 @@ async function executeOrder() {
     const couponEl = document.getElementById('coupon-code') || document.getElementById('coupon-input');
 
     try {
+        const billDate = typeof POSBillDate !== 'undefined' ? POSBillDate.getDateISO() : new Date().toLocaleDateString('en-CA');
         const payload = {
             clientTxnId: 'REC-' + Date.now() + '-' + Math.random().toString(36).substr(2, 5),
+            billDate,
             package: selectedPackage,
             cardNumber,
             customerName,
@@ -378,6 +415,9 @@ async function executeOrder() {
             phone: mobile,
             email,
             paymentMethod,
+            paymentSplits: payInfo.paymentSplits,
+            discount: appliedDiscount,
+            total: finalPay,
             adultCount: adultCount,
             childCount: childCount
         };
@@ -424,11 +464,12 @@ function showReceipt(response, payload) {
 
     const billId = response.billId || response.transaction || generateClientBillId('GF');
 
-    setT('receipt-date', new Date().toLocaleString('en-IN'));
+    const billDateStr = typeof POSBillDate !== 'undefined' ? POSBillDate.getFormattedDateTime() : new Date().toLocaleString('en-IN');
+    setT('receipt-date', billDateStr);
     setT('receipt-txn', billId);
     setT('receipt-bill', billId);
     setT('receipt-card', response.cardNumber || payload.cardNumber);
-    setT('receipt-pay', `₹${payload.package.PayAmount}`);
+    setT('receipt-pay', `₹${Math.max(0, (parseFloat(payload.package.PayAmount) || 0) - (payload.discount || 0))}`);
     setT('receipt-mode', payload.paymentMethod);
     setT('receipt-added', `${payload.package.TotalPoints} pts`);
     setT('receipt-balance', `${response.balance || payload.package.TotalPoints} pts`);
@@ -445,8 +486,4 @@ window.closeReceiptModal = function() {
 
 window.handleRechargeSubmit = handleRechargeSubmit;
 window.executeOrder = executeOrder;
-
-window.handleRechargeSubmit = handleRechargeSubmit;
-window.executeOrder = executeOrder;
 window.selectPackage = selectPackage;
-window.applyCoupon = applyCoupon;
