@@ -5,9 +5,29 @@
     <!-- Instant Pre-Render Staff Auth Security Guard -->
     <script>
       (function() {
-        var token = sessionStorage.getItem('adminToken') || localStorage.getItem('adminToken');
-        if (!token) {
-          window.location.replace('staff-login.html');
+        document.documentElement.classList.add('pos-auth-pending');
+        try {
+          localStorage.removeItem('adminToken');
+          localStorage.removeItem('adminRole');
+          localStorage.removeItem('adminEmail');
+        } catch (e) {}
+        var token = sessionStorage.getItem('adminToken') || '';
+        var email = sessionStorage.getItem('adminEmail') || '';
+        var expiresAt = parseInt(sessionStorage.getItem('adminExpiresAt') || '0', 10);
+        var lastActivity = parseInt(sessionStorage.getItem('adminLastActivity') || '0', 10);
+        var now = Date.now();
+        var invalid = (!token || !email || token === 'TKN-STAFF-ACTIVE' || token === 'mock-token-123');
+        var expired = (!expiresAt || now > expiresAt);
+        var idle = (!lastActivity || (now - lastActivity > 30 * 60 * 1000));
+        if (invalid || expired || idle) {
+          sessionStorage.removeItem('adminToken');
+          sessionStorage.removeItem('adminRole');
+          sessionStorage.removeItem('adminEmail');
+          sessionStorage.removeItem('adminLoginAt');
+          sessionStorage.removeItem('adminExpiresAt');
+          sessionStorage.removeItem('adminLastActivity');
+          var reason = invalid ? 'auth' : (expired ? 'expired' : 'idle');
+          window.location.replace('staff-login.html?reason=' + reason);
         }
       })();
     </script>
@@ -21,7 +41,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="assets/css/tailwind.css" />
     
-    <link href="assets/css/pos.css" rel="stylesheet" />
+    <link href="assets/css/pos.css?v=22" rel="stylesheet" />
       <script src="https://unpkg.com/html5-qrcode"></script>
   </head>
   <body class="bg-surface font-body flex flex-col overflow-hidden text-slate-800" style="height:100dvh;height:100vh;" id="app-body">
@@ -43,16 +63,21 @@
                 <h2 class="text-2xl font-bold text-slate-800 mb-2">Scan Ticket QR</h2>
                 <p class="text-sm text-slate-500 mb-4">Click the input box and scan the QR using a barcode scanner device, or type the Order ID manually.</p>
                 
-                                  <div class="mb-4">
-                      <button type="button" id="toggle-camera-btn" class="bg-slate-800 hover:bg-slate-900 text-white font-bold py-2 px-4 rounded-lg flex items-center gap-2 mx-auto">
+                                  <div class="mb-4 flex flex-wrap items-center justify-center gap-2">
+                      <button type="button" id="toggle-camera-btn" class="bg-slate-800 hover:bg-slate-900 text-white font-bold py-2 px-4 rounded-lg flex items-center gap-2 transition-colors shadow-sm">
                           <span class="material-symbols-outlined">photo_camera</span>
                           <span>Use Mobile Camera</span>
                       </button>
+                      <button type="button" id="scan-image-btn" class="bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-bold py-2 px-4 rounded-lg flex items-center gap-2 transition-colors shadow-sm text-sm">
+                          <span class="material-symbols-outlined text-base">upload_file</span>
+                          <span>Scan QR Image</span>
+                      </button>
+                      <input type="file" id="qr-file-input" accept="image/*" class="hidden" />
                   </div>
-                  <div id="reader" class="mx-auto w-full max-w-sm mb-4"></div>
+                  <div id="reader" class="mx-auto w-full max-w-sm mb-4 hidden rounded-xl overflow-hidden border border-slate-200"></div>
                   
                   <form id="qr-form" class="flex gap-2 justify-center">
-                    <input type="text" id="qr-input" class="rounded-lg border-slate-300 focus:border-primary px-4 py-3 text-lg w-full max-w-xs font-mono uppercase tracking-wider text-center" placeholder="B-FF-12345" autocomplete="off" autofocus />
+                    <input type="text" id="qr-input" class="rounded-lg border-slate-300 focus:border-primary px-4 py-3 text-lg w-full max-w-xs font-mono uppercase tracking-wider text-center" placeholder="FF-S1-1 / KF-123456" autocomplete="off" autofocus />
                     <button type="submit" class="bg-primary hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-lg transition-colors flex items-center gap-2">
                         <span class="material-symbols-outlined">search</span>
                         <span class="hidden sm:inline">Verify</span>
@@ -101,9 +126,9 @@
         </div>
     </main>
 
-    <script src="assets/js/api.js?v=20"></script>
-    <script src="assets/js/staff-auth.js?v=20"></script>
-    <script src="assets/js/pos-checkin.js?v=20"></script>
+    <script src="assets/js/api.js?v=22"></script>
+    <script src="assets/js/staff-auth.js?v=22"></script>
+    <script src="assets/js/pos-checkin.js?v=22"></script>
   </body>
 </html>
 

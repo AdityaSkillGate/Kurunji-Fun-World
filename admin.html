@@ -15,8 +15,8 @@
     
     <!-- Tailwind CSS -->
     <link rel="stylesheet" href="assets/css/tailwind.css" />
-    
     <link href="assets/css/index.css" rel="stylesheet" />
+    <link href="assets/css/pos.css?v=22" rel="stylesheet" />
     
     <!-- Chart.js -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -51,14 +51,19 @@
             <form id="login-form" class="space-y-4">
                 <div>
                     <label class="block text-xs font-bold text-on-surface-variant mb-1">Admin Email</label>
-                    <input type="email" id="login-email" required class="w-full rounded-lg border-outline-variant text-sm p-3 focus:ring-primary outline-none focus:border-primary" placeholder="admin@exmail.com">
+                    <input type="email" id="login-email" required class="w-full rounded-lg border-outline-variant text-sm p-3 focus:ring-primary outline-none focus:border-primary" placeholder="admin@kfw.com">
                 </div>
                 <div>
                     <div class="flex justify-between items-center mb-1">
                         <label class="block text-xs font-bold text-on-surface-variant">Password</label>
                         <button type="button" onclick="showForgotPassword()" class="text-xs text-primary font-bold hover:underline">Forgot?</button>
                     </div>
-                    <input type="password" id="login-password" required class="w-full rounded-lg border-outline-variant text-sm p-3 focus:ring-primary outline-none focus:border-primary" placeholder="••••••••">
+                    <div class="auth-input-wrap">
+                        <input type="password" id="login-password" required class="w-full rounded-lg border-outline-variant text-sm p-3 pr-10 focus:ring-primary outline-none focus:border-primary" style="padding-right:2.75rem;" placeholder="••••••••">
+                        <button type="button" class="auth-eye-btn" aria-label="Show password" onclick="var i=document.getElementById('login-password'),ic=document.getElementById('admin-eye-icon');var s=i.type==='password';i.type=s?'text':'password';ic.textContent=s?'visibility_off':'visibility';">
+                            <span class="material-symbols-outlined text-lg" id="admin-eye-icon">visibility</span>
+                        </button>
+                    </div>
                 </div>
                 <button type="submit" id="login-btn" class="w-full bg-[#006e25] text-white py-3 rounded-lg font-bold shadow-md hover:bg-[#005c1f] transition-colors mt-6 flex justify-center items-center gap-2">
                     <span class="material-symbols-outlined text-[20px]">login</span> Sign In

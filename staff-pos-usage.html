@@ -5,9 +5,29 @@
     <!-- Instant Pre-Render Staff Auth Security Guard -->
     <script>
       (function() {
-        var token = sessionStorage.getItem('adminToken') || localStorage.getItem('adminToken');
-        if (!token) {
-          window.location.replace('staff-login.html');
+        document.documentElement.classList.add('pos-auth-pending');
+        try {
+          localStorage.removeItem('adminToken');
+          localStorage.removeItem('adminRole');
+          localStorage.removeItem('adminEmail');
+        } catch (e) {}
+        var token = sessionStorage.getItem('adminToken') || '';
+        var email = sessionStorage.getItem('adminEmail') || '';
+        var expiresAt = parseInt(sessionStorage.getItem('adminExpiresAt') || '0', 10);
+        var lastActivity = parseInt(sessionStorage.getItem('adminLastActivity') || '0', 10);
+        var now = Date.now();
+        var invalid = (!token || !email || token === 'TKN-STAFF-ACTIVE' || token === 'mock-token-123');
+        var expired = (!expiresAt || now > expiresAt);
+        var idle = (!lastActivity || (now - lastActivity > 30 * 60 * 1000));
+        if (invalid || expired || idle) {
+          sessionStorage.removeItem('adminToken');
+          sessionStorage.removeItem('adminRole');
+          sessionStorage.removeItem('adminEmail');
+          sessionStorage.removeItem('adminLoginAt');
+          sessionStorage.removeItem('adminExpiresAt');
+          sessionStorage.removeItem('adminLastActivity');
+          var reason = invalid ? 'auth' : (expired ? 'expired' : 'idle');
+          window.location.replace('staff-login.html?reason=' + reason);
         }
       })();
     </script>
@@ -25,7 +45,7 @@
     
     <!-- Tailwind CSS -->
     <link rel="stylesheet" href="assets/css/tailwind.css" />
-    <link href="assets/css/pos.css" rel="stylesheet" />
+    <link href="assets/css/pos.css?v=22" rel="stylesheet" />
   </head>
   <body class="bg-slate-100 font-body min-h-screen flex flex-col text-slate-800" id="app-body">
     
@@ -101,6 +121,15 @@
               <button style="padding-left: 10px;padding-right: 10px;margin: 3px;" type="button" onclick="updateDemographics('child', 1)" class="w-7 h-7 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-lg font-bold text-base flex items-center justify-center transition-colors">+</button>
             </div>
           </div>
+        </div>
+
+        <div class="pos-date-card">
+          <label for="bill-date" class="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-base text-primary">calendar_today</span>
+            <span>Bill Date</span>
+            <span id="bill-date-badge" class="pos-date-badge pos-date-badge--today">Today</span>
+          </label>
+          <input type="date" id="bill-date" class="rounded-lg border border-slate-300 text-xs font-bold text-slate-800 px-2.5 py-1.5 bg-white focus:border-primary focus:ring-primary" />
         </div>
       </section>
 
@@ -203,11 +232,11 @@
     </div>
 
     <!-- Scripts -->
-    <script src="assets/js/pos-data.js?v=20"></script>
-    <script src="assets/js/pos-sync.js?v=20"></script>
-    <script src="assets/js/api.js?v=20"></script>
-    <script src="assets/js/pos-share.js?v=20"></script>
-    <script src="assets/js/staff-auth.js?v=20"></script>
-    <script src="assets/js/pos-usage.js?v=20"></script>
+    <script src="assets/js/pos-data.js?v=22"></script>
+    <script src="assets/js/pos-sync.js?v=22"></script>
+    <script src="assets/js/api.js?v=22"></script>
+    <script src="assets/js/pos-share.js?v=22"></script>
+    <script src="assets/js/staff-auth.js?v=22"></script>
+    <script src="assets/js/pos-usage.js?v=22"></script>
   </body>
 </html>

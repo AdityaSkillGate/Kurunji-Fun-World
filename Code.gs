@@ -104,29 +104,76 @@ function logAdminAction(email, role, action, details) {
   } catch(e) {}
 }
 
-function validateToken(token) {
-  if (!token) {
-    return { email: "staff@exmail.com", role: "COUNTER_STAFF" };
+var STAFF_SESSION_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours strict login period
+var ADMIN_DELETE_PASSCODE = "KURUNJIFUNWORLD";
+
+function syncOfficialStaffAccounts(usersSheet) {
+  if (!usersSheet) usersSheet = getOrCreateSheet("AdminUsers", ["Email", "PasswordHash", "Role", "Status", "ResetOTP", "OTPExpiry"]);
+  var desired = [
+    { email: "sheema@kfw.com", hash: generateHash("Sheema@2026"), role: "COUNTER_STAFF" },
+    { email: "kanjana@kfw.com", hash: generateHash("Kanjana@2026"), role: "COUNTER_STAFF" },
+    { email: "admin@kfw.com", hash: generateHash("Admin@KurunjiFunWorld"), role: "SUPER_ADMIN" }
+  ];
+  var legacyEmails = ["admin@exmail.com", "owner@exmail.com", "manager@exmail.com", "staff@exmail.com"];
+
+  var rows = usersSheet.getDataRange().getValues();
+  var found = {};
+  for (var i = 1; i < rows.length; i++) {
+    var rowEmail = String(rows[i][0] || "").toLowerCase().trim();
+    if (!rowEmail) continue;
+    if (legacyEmails.indexOf(rowEmail) !== -1 && String(rows[i][3] || "").toUpperCase() === "ACTIVE") {
+      usersSheet.getRange(i + 1, 4).setValue("INACTIVE");
+    }
+    for (var d = 0; d < desired.length; d++) {
+      if (rowEmail === desired[d].email) {
+        found[desired[d].email] = true;
+        if (String(rows[i][1] || "").trim() !== desired[d].hash) {
+          usersSheet.getRange(i + 1, 2).setValue(desired[d].hash);
+        }
+        usersSheet.getRange(i + 1, 3).setValue(desired[d].role);
+        usersSheet.getRange(i + 1, 4).setValue("ACTIVE");
+      }
+    }
   }
+  for (var k = 0; k < desired.length; k++) {
+    if (!found[desired[k].email]) {
+      usersSheet.appendRow([desired[k].email, desired[k].hash, desired[k].role, "ACTIVE", "", ""]);
+    }
+  }
+  try { PropertiesService.getScriptProperties().setProperty("KFW_USERS_V3_SYNCED", "1"); } catch(e) {}
+}
+
+function validateToken(token) {
+  if (!token) return null;
+  var t = String(token).trim();
+  if (!t || t === "TKN-STAFF-ACTIVE" || t === "mock-token-123") return null;
+
+  var sessionObj = null;
   // 1. Check Script Cache
   try {
     var cache = CacheService.getScriptCache();
-    var sessionStr = cache.get("SESSION_" + token);
-    if (sessionStr) {
-      return JSON.parse(sessionStr);
-    }
+    var sessionStr = cache.get("SESSION_" + t);
+    if (sessionStr) sessionObj = JSON.parse(sessionStr);
   } catch(e) {}
-  
+
   // 2. Check Script Properties as persistent backup
-  try {
-    var propSession = PropertiesService.getScriptProperties().getProperty("SESSION_" + token);
-    if (propSession) {
-      return JSON.parse(propSession);
-    }
-  } catch(e) {}
-  
-  // 3. Fallback for all staff, counter, and development tokens
-  return { email: "staff@exmail.com", role: "COUNTER_STAFF" };
+  if (!sessionObj) {
+    try {
+      var propSession = PropertiesService.getScriptProperties().getProperty("SESSION_" + t);
+      if (propSession) sessionObj = JSON.parse(propSession);
+    } catch(e) {}
+  }
+
+  if (!sessionObj || !sessionObj.email) return null;
+
+  // Enforce strict login period expiry
+  if (sessionObj.expiresAt && new Date().getTime() > Number(sessionObj.expiresAt)) {
+    try { CacheService.getScriptCache().remove("SESSION_" + t); } catch(e) {}
+    try { PropertiesService.getScriptProperties().deleteProperty("SESSION_" + t); } catch(e) {}
+    return null;
+  }
+
+  return sessionObj;
 }
 
 function checkPermission(role, action) {
@@ -136,7 +183,7 @@ function checkPermission(role, action) {
   
   // Any staff / counter role (e.g. COUNTER_STAFF, STAFF, STAFF-1, STAFF-2, COUNTER_STAFF-1, CASHIER, MANAGER)
   if (r.indexOf("STAFF") !== -1 || r.indexOf("COUNTER") !== -1 || r.indexOf("CASHIER") !== -1 || r.indexOf("MANAGER") !== -1) {
-    var allowedPosActions = ["fetchRechargePackages", "processRecharge", "fetchProducts", "fetchWalletDetails", "fetchGroundFloorAttractions", "processMultiGameUsage", "fetchFirstFloorPricing", "processFirstFloorBilling", "fetchOutdoorPricing", "processOutdoorBilling", "fetchCustomerByPhone", "fetchAddons", "processAddonsBilling", "fetchTransactionHistory", "processRefund", "validateQR", "processCheckIn"];
+    var allowedPosActions = ["fetchRechargePackages", "processRecharge", "fetchProducts", "fetchWalletDetails", "fetchGroundFloorAttractions", "processMultiGameUsage", "fetchFirstFloorPricing", "processFirstFloorBilling", "fetchOutdoorPricing", "processOutdoorBilling", "fetchCustomerByPhone", "fetchAddons", "processAddonsBilling", "fetchTransactionHistory", "processRefund", "validateQR", "processCheckIn", "fetchSocksInventory", "updateSocksInventory"];
     if (allowedPosActions.indexOf(action) !== -1) return true;
   }
   
@@ -214,6 +261,10 @@ function formatBillId(floorPrefix, staffId) {
   var match = sStr.match(/staff[-_]?([0-9]+)/);
   if (match) {
     staffTag = "S" + match[1];
+  } else if (sStr.indexOf("sheema") !== -1) {
+    staffTag = "SHM";
+  } else if (sStr.indexOf("kanjana") !== -1) {
+    staffTag = "KNJ";
   } else if (sStr.indexOf("admin") !== -1) {
     staffTag = "ADM";
   } else if (sStr.indexOf("manager") !== -1) {
@@ -234,9 +285,13 @@ function createUnifiedOrder(orderData) {
     } catch(e) {}
   }
 
-  var timestamp = new Date().toISOString();
-  var dateStr = Utilities.formatDate(new Date(), "Asia/Kolkata", "yyyy-MM-dd");
-  var timeStr = Utilities.formatDate(new Date(), "Asia/Kolkata", "hh:mm:ss a");
+  var nowObj = new Date();
+  var timestamp = nowObj.toISOString();
+  var todayStr = Utilities.formatDate(nowObj, "Asia/Kolkata", "yyyy-MM-dd");
+  var reqDate = String(orderData.billDate || "").trim();
+  var dateStr = /^\d{4}-\d{2}-\d{2}$/.test(reqDate) ? reqDate : todayStr;
+  var timeStr = Utilities.formatDate(nowObj, "Asia/Kolkata", "hh:mm:ss a");
+  var paymentTs = (dateStr !== todayStr) ? (dateStr + "T" + Utilities.formatDate(nowObj, "Asia/Kolkata", "HH:mm:ss") + "+05:30") : timestamp;
   var staff = orderData.staffId || (typeof session !== 'undefined' && session ? session.email : "staff-1@kurunjifunworld.com");
   var orderId = formatBillId(orderData.orderPrefix, staff);
   
@@ -282,8 +337,18 @@ function createUnifiedOrder(orderData) {
   // Record Payment if not points
   if (orderData.paymentMethod !== "WALLET_POINTS" && orderData.total > 0) {
       var paySheet = getOrCreateSheet("Payments");
-      var paymentId = "PAY-" + new Date().getTime();
-      paySheet.appendRow([paymentId, orderId, orderData.total, orderData.paymentMethod, timestamp, "SUCCESS"]);
+      var basePayId = "PAY-" + new Date().getTime();
+      if (orderData.paymentSplits && orderData.paymentSplits.length > 0) {
+          for (var sIdx = 0; sIdx < orderData.paymentSplits.length; sIdx++) {
+              var sp = orderData.paymentSplits[sIdx];
+              var spAmt = parseFloat(sp.amount) || 0;
+              if (spAmt > 0) {
+                  paySheet.appendRow([basePayId + "-" + (sIdx + 1), orderId, spAmt, sp.method || orderData.paymentMethod, paymentTs, "SUCCESS"]);
+              }
+          }
+      } else {
+          paySheet.appendRow([basePayId, orderId, orderData.total, orderData.paymentMethod, paymentTs, "SUCCESS"]);
+      }
   }
   
   if (orderData.clientTxnId) {
@@ -300,12 +365,7 @@ function createUnifiedOrder(orderData) {
 // ------------------------------------------
 function initializeSetup() {
   var usersSheet = getOrCreateSheet("AdminUsers", ["Email", "PasswordHash", "Role", "Status", "ResetOTP", "OTPExpiry"]);
-  if (usersSheet.getLastRow() <= 1) {
-    var defaultHash = generateHash("Admin@2026");
-    usersSheet.appendRow(["admin@exmail.com", defaultHash, "SUPER_ADMIN", "ACTIVE", "", ""]);
-    usersSheet.appendRow(["owner@exmail.com", defaultHash, "OWNER", "ACTIVE", "", ""]);
-    usersSheet.appendRow(["manager@exmail.com", defaultHash, "MANAGER", "ACTIVE", "", ""]);
-  }
+  syncOfficialStaffAccounts(usersSheet);
   getOrCreateSheet("AdminLogs", ["Timestamp", "Email", "Role", "Action", "Details"]);
 
   getOrCreateSheet("Feedbacks", ["ID", "Date", "Guest Name", "Phone", "Email", "Rating", "Comments", "Status", "VisitType", "Hours", "IndoorRating", "OutdoorRating", "VRRating", "CleanlinessRating", "StaffRating", "ValueRating", "Favorites"]);
@@ -314,14 +374,6 @@ function initializeSetup() {
   getOrCreateSheet("Attractions", ["ID", "Name", "Slug", "Type", "Floor", "Category", "Description", "Image", "Video", "Panorama", "Status", "Featured", "DisplayOrder"]);
   getOrCreateSheet("VRThemes", ["ID", "Name", "Image", "Status", "DisplayOrder"]);
   getOrCreateSheet("AdminLogs", ["Timestamp", "Email", "Role", "Action", "Details"]);
-  
-  var usersSheet = getOrCreateSheet("AdminUsers", ["Email", "PasswordHash", "Role", "Status", "ResetOTP", "OTPExpiry"]);
-  if (usersSheet.getLastRow() <= 1) {
-    var defaultHash = generateHash("Admin@2026");
-    usersSheet.appendRow(["admin@exmail.com", defaultHash, "SUPER_ADMIN", "ACTIVE", "", ""]);
-    usersSheet.appendRow(["owner@exmail.com", defaultHash, "OWNER", "ACTIVE", "", ""]);
-    usersSheet.appendRow(["manager@exmail.com", defaultHash, "MANAGER", "ACTIVE", "", ""]);
-  }
 
 
   
@@ -407,6 +459,7 @@ function initializeSetup() {
   getOrCreateSheet("CheckIns", ["CheckInID", "BookingID", "Date", "Time", "StaffID"]);
   getOrCreateSheet("Staff", ["StaffID", "Name", "Role", "Status"]);
   getOrCreateSheet("Shifts", ["ShiftID", "StaffID", "OpenedAt", "ClosedAt", "OpeningCash", "ExpectedCash", "ActualCash", "Difference", "Status"]);
+  getOrInitSocksInventorySheet();
 
 
   var cmsSheet = getOrCreateSheet("CMS", ["Key", "Value"]);
@@ -457,16 +510,15 @@ function doPost(e) {
       var password = data.password;
       var sheet = getOrCreateSheet("AdminUsers", ["Email", "PasswordHash", "Role", "Status", "ResetOTP", "OTPExpiry"]);
       
-      // Auto-provision default accounts if empty
-      if (sheet.getLastRow() <= 1) {
-         var defaultHash = generateHash("Admin@2026");
-         sheet.appendRow(["admin@exmail.com", defaultHash, "SUPER_ADMIN", "ACTIVE", "", ""]);
-         sheet.appendRow(["manager@exmail.com", defaultHash, "MANAGER", "ACTIVE", "", ""]);
-         sheet.appendRow(["staff@exmail.com", defaultHash, "COUNTER_STAFF", "ACTIVE", "", ""]);
+      // Auto-sync official staff/admin accounts if not yet synced
+      var isSynced = "";
+      try { isSynced = PropertiesService.getScriptProperties().getProperty("KFW_USERS_V3_SYNCED") || ""; } catch(e) {}
+      if (sheet.getLastRow() <= 1 || isSynced !== "1") {
+         syncOfficialStaffAccounts(sheet);
       }
       
       var rows = sheet.getDataRange().getValues();
-      var hashedPass = generateHash(password);
+      var hashedPass = generateHash(String(password || ""));
       var searchEmail = String(email || "").toLowerCase().trim();
       var cleanPass = String(password || "").trim();
       
@@ -476,25 +528,24 @@ function doPost(e) {
         var role = String(rows[i][2] || "COUNTER_STAFF").trim();
         var status = String(rows[i][3] || "ACTIVE").toUpperCase().trim();
         
-        var isEmailMatch = (rowEmail === searchEmail) || 
-                           (rowEmail.split("@")[0] === searchEmail.split("@")[0]) ||
-                           (searchEmail.split("@")[0] === rowEmail);
+        var isEmailMatch = (rowEmail === searchEmail);
         
         if (isEmailMatch && status === "ACTIVE") {
-           // Allow raw match or hash match
            if (rowPass === hashedPass || rowPass === password || rowPass === cleanPass) {
-               var token = "TKN-" + new Date().getTime() + "-" + Math.floor(Math.random() * 10000);
-               var sessionData = { email: rows[i][0] || email, role: role };
-               CacheService.getScriptCache().put("SESSION_" + token, JSON.stringify(sessionData), 21600);
+               var token = "TKN-" + new Date().getTime() + "-" + Utilities.getUuid().slice(0, 8);
+               var loginAt = new Date().getTime();
+               var expiresAt = loginAt + STAFF_SESSION_TTL_MS;
+               var sessionData = { email: rows[i][0] || email, role: role, loginAt: loginAt, expiresAt: expiresAt };
+               CacheService.getScriptCache().put("SESSION_" + token, JSON.stringify(sessionData), Math.floor(STAFF_SESSION_TTL_MS / 1000));
                try { PropertiesService.getScriptProperties().setProperty("SESSION_" + token, JSON.stringify(sessionData)); } catch(e) {}
-               logAdminAction(email, role, "LOGIN_SUCCESS", "Logged in successfully");
-               return sendResponse({ status: "success", token: token, role: role, email: rows[i][0] || email });
+               logAdminAction(rows[i][0] || email, role, "LOGIN_SUCCESS", "Logged in successfully");
+               return sendResponse({ status: "success", token: token, role: role, email: rows[i][0] || email, expiresAt: expiresAt, ttlSeconds: Math.floor(STAFF_SESSION_TTL_MS / 1000) });
            }
         }
       }
       
       logAdminAction(email || "Unknown", "UNKNOWN", "LOGIN_FAILED", "Invalid credentials");
-      return sendResponse({ status: "error", message: "Invalid credentials or inactive account" });
+      return sendResponse({ status: "error", message: "Invalid email or password." });
     }
 
     if (action === "requestOTP") {
@@ -548,9 +599,12 @@ function doPost(e) {
 
     if (action === "logoutAdmin") {
        if (data.token) {
-           CacheService.getScriptCache().remove("SESSION_" + data.token);
-           return sendResponse({ status: "success" });
+           var sessOut = validateToken(data.token);
+           if (sessOut) logAdminAction(sessOut.email, sessOut.role, "LOGOUT", "User logged out");
+           try { CacheService.getScriptCache().remove("SESSION_" + data.token); } catch(e) {}
+           try { PropertiesService.getScriptProperties().deleteProperty("SESSION_" + data.token); } catch(e) {}
        }
+       return sendResponse({ status: "success" });
     }
 
 
@@ -560,7 +614,13 @@ function doPost(e) {
       
       var pkg = data.package;
       var cardNumber = data.cardNumber;
-      var timestamp = new Date().toISOString();
+      var nowObj = new Date();
+      var timestamp = nowObj.toISOString();
+      var reqBillDate = String(data.billDate || "").trim();
+      var todayIST = Utilities.formatDate(nowObj, "Asia/Kolkata", "yyyy-MM-dd");
+      var wtTimestamp = (/^\d{4}-\d{2}-\d{2}$/.test(reqBillDate) && reqBillDate !== todayIST)
+        ? (reqBillDate + "T" + Utilities.formatDate(nowObj, "Asia/Kolkata", "HH:mm:ss") + "+05:30")
+        : timestamp;
       
       var walletsSheet = getOrCreateSheet("Wallets");
       var wRows = walletsSheet.getDataRange().getValues();
@@ -598,19 +658,23 @@ function doPost(e) {
       
       var transId = "TXN-" + new Date().getTime();
       var transSheet = getOrCreateSheet("WalletTransactions");
-      transSheet.appendRow([transId, walletId, "RECHARGE", pkg.PackageID, pkg.TotalPoints, 0, currentBalance, session.email, timestamp, "Payment: " + (data.paymentMethod || "CASH"), data.adultCount || 0, data.childCount || 0]);
+      transSheet.appendRow([transId, walletId, "RECHARGE", pkg.PackageID, pkg.TotalPoints, 0, currentBalance, session.email, wtTimestamp, "Payment: " + (data.paymentMethod || "CASH"), data.adultCount || 0, data.childCount || 0]);
       
       // CREATE UNIFIED ORDER IN BILLS AND BILLITEMS SHEETS
+      var recDiscount = parseFloat(data.discount) || 0;
+      var recTotal = Math.max(0, (parseFloat(pkg.PayAmount) || 0) - recDiscount);
       var billId = createUnifiedOrder({
          clientTxnId: data.clientTxnId || "",
+         billDate: reqBillDate,
          orderPrefix: "GF",
          staffId: session.email,
          customerId: customerId,
          subtotal: pkg.PayAmount,
-         total: pkg.PayAmount,
+         total: recTotal,
          paymentMethod: data.paymentMethod || "CASH",
+         paymentSplits: data.paymentSplits || [],
          coupon: data.couponCode || "",
-         discount: data.discount || 0,
+         discount: recDiscount,
          items: [{
              id: pkg.PackageID || "PKG-RECHARGE",
              name: "Ground Floor Recharge (" + pkg.TotalPoints + " Pts)",
@@ -618,7 +682,7 @@ function doPost(e) {
              visitorType: "Mixed",
              qty: 1,
              price: pkg.PayAmount,
-             total: pkg.PayAmount
+             total: recTotal
          }],
          adultCount: data.adultCount || 0,
          childCount: data.childCount || 0
@@ -723,15 +787,22 @@ function doPost(e) {
       walletsSheet.getRange(rowIndex, 4).setValue(currentBalance);
       walletsSheet.getRange(rowIndex, 7).setValue(timestamp);
       
-      // Record Wallet Transaction (Parent)
-      var transId = "TXN-" + new Date().getTime();
+      var nowUsage = new Date();
+      var usageIso = nowUsage.toISOString();
+      var reqUsageDate = String(data.billDate || "").trim();
+      var usageTodayIST = Utilities.formatDate(nowUsage, "Asia/Kolkata", "yyyy-MM-dd");
+      var usageWtTs = (/^\d{4}-\d{2}-\d{2}$/.test(reqUsageDate) && reqUsageDate !== usageTodayIST)
+        ? (reqUsageDate + "T" + Utilities.formatDate(nowUsage, "Asia/Kolkata", "HH:mm:ss") + "+05:30")
+        : usageIso;
+      var transId = "TXN-" + nowUsage.getTime();
       var transSheet = getOrCreateSheet("WalletTransactions");
-      transSheet.appendRow([transId, walletId, "MULTI_GAME_USAGE", "BILL-LINK", 0, totalCost, currentBalance, session.email, timestamp, validatedItems.length + " games played", data.adultCount || 0, data.childCount || 0]);
+      transSheet.appendRow([transId, walletId, "MULTI_GAME_USAGE", "BILL-LINK", 0, totalCost, currentBalance, session.email, usageWtTs, validatedItems.length + " games played", data.adultCount || 0, data.childCount || 0]);
       
       // Map validated items for unified order
       for(var i=0; i<validatedItems.length; i++) validatedItems[i].zone = "Ground";
       
       var billId = createUnifiedOrder({
+         billDate: reqUsageDate,
          orderPrefix: "GF",
          staffId: session.email,
          customerId: customerId,
@@ -801,18 +872,22 @@ function doPost(e) {
       var grandTotal = Math.max(0, subtotal - discount);
       
       var customerId = findOrCreateCustomer(customerName, phone, "", "");
+      var durationStr = String(data.duration || "").trim();
+      var itemTitle = durationStr ? (pkgName + " [" + durationStr + "]") : pkgName;
       var items = [];
-      if (childQty > 0) items.push({ id: pkgId, name: pkgName, zone: "First Floor", visitorType: "Child", qty: childQty, price: cPrice, total: childTotal });
-      if (adultQty > 0) items.push({ id: pkgId, name: pkgName, zone: "First Floor", visitorType: "Adult", qty: adultQty, price: aPrice, total: adultTotal });
+      if (childQty > 0) items.push({ id: pkgId, name: itemTitle, zone: "First Floor", visitorType: "Child", qty: childQty, price: cPrice, total: childTotal });
+      if (adultQty > 0) items.push({ id: pkgId, name: itemTitle, zone: "First Floor", visitorType: "Adult", qty: adultQty, price: aPrice, total: adultTotal });
       
       var billId = createUnifiedOrder({
          clientTxnId: data.clientTxnId || "",
+         billDate: data.billDate || "",
          orderPrefix: "FF",
          staffId: session.email,
          customerId: customerId,
          subtotal: subtotal,
          total: grandTotal,
          paymentMethod: paymentMethod,
+         paymentSplits: data.paymentSplits || [],
          coupon: data.couponCode || "",
          discount: discount,
          adultCount: adultQty,
@@ -827,7 +902,8 @@ function doPost(e) {
           billId: billId,
           total: grandTotal,
           childTotal: childTotal,
-          adultTotal: adultTotal
+          adultTotal: adultTotal,
+          duration: durationStr
       });
     }
 
@@ -895,12 +971,14 @@ function doPost(e) {
       
       var billId = createUnifiedOrder({
          clientTxnId: data.clientTxnId || "",
+         billDate: data.billDate || "",
          orderPrefix: "OUT",
          staffId: session.email,
          customerId: customerId,
          subtotal: totalCost,
          total: grandTotal,
          paymentMethod: paymentMethod,
+         paymentSplits: data.paymentSplits || [],
          coupon: data.couponCode || "",
          discount: discountAmt,
          adultCount: data.adultCount || 0,
@@ -955,40 +1033,61 @@ function doPost(e) {
          if (qty <= 0) continue;
          
          var serverProd = validPrices[prodId];
-         if (!serverProd || isNaN(serverProd.price)) {
-            return sendResponse({ status: "error", message: "Add-on " + (item.name || prodId) + " is not configured." });
+         var hasCustomPrice = (item.price !== undefined && item.price !== null && !isNaN(parseFloat(item.price)));
+         var unitPrice = hasCustomPrice ? parseFloat(item.price) : (serverProd ? (serverProd.price + (serverProd.price * serverProd.taxRate / 100)) : 0);
+         var itemName = (serverProd && serverProd.name) ? serverProd.name : (item.name || prodId);
+         
+         if (unitPrice < 0 || isNaN(unitPrice)) {
+            return sendResponse({ status: "error", message: "Invalid price for " + itemName });
          }
          
-         var itemCost = serverProd.price * qty;
-         var itemTax = (itemCost * serverProd.taxRate) / 100;
+         var itemCost = unitPrice * qty;
          subtotal += itemCost;
-         taxTotal += itemTax;
          
          validatedItems.push({
             id: prodId,
-            name: serverProd.name,
+            name: itemName,
             qty: qty,
-            price: serverProd.price,
-            total: itemCost + itemTax,
+            price: unitPrice,
+            total: itemCost,
             zone: "Add-ons"
          });
       }
       
-      var grandTotal = subtotal + taxTotal;
-      if (grandTotal <= 0) return sendResponse({ status: "error", message: "Invalid total cost." });
+      var discountAmt = parseFloat(data.discount) || 0;
+      var grandTotal = Math.max(0, subtotal - discountAmt);
+      if (subtotal <= 0 && grandTotal <= 0) return sendResponse({ status: "error", message: "Invalid total cost." });
       
       var customerId = findOrCreateCustomer(customerName, phone, "", "");
       
       var billId = createUnifiedOrder({
          clientTxnId: data.clientTxnId || "",
+         billDate: data.billDate || "",
          orderPrefix: "ADD",
          staffId: session.email,
          customerId: customerId,
          subtotal: subtotal,
          total: grandTotal,
          paymentMethod: paymentMethod,
+         paymentSplits: data.paymentSplits || [],
+         coupon: data.couponCode || "",
+         discount: discountAmt,
          items: validatedItems
       });
+
+      // Auto-deduct Grip Socks inventory if any socks were billed
+      var socksSoldQty = 0;
+      for (var k = 0; k < validatedItems.length; k++) {
+         var vItem = validatedItems[k];
+         if (String(vItem.id) === "PROD-01" || String(vItem.name || "").toLowerCase().indexOf("socks") !== -1) {
+            socksSoldQty += (parseInt(vItem.qty, 10) || 0);
+         }
+      }
+      var updatedSocksStock = null;
+      if (socksSoldQty > 0) {
+         var invRes = adjustSocksStock(-socksSoldQty, "POS_SALE", session.email, billId, null, false);
+         if (invRes) updatedSocksStock = invRes.stock;
+      }
       
       logAdminAction(session.email, session.role, "ADDONS_BILLING", "Bill " + billId + " for " + grandTotal + " INR");
       
@@ -996,7 +1095,8 @@ function doPost(e) {
           status: "success", 
           billId: billId,
           total: grandTotal,
-          items: validatedItems
+          items: validatedItems,
+          socksStock: updatedSocksStock
       });
     }
 
@@ -1005,15 +1105,22 @@ function doPost(e) {
       var session = validateToken(data.token);
       if (!session) return sendResponse({ status: "error", message: "Unauthorized." });
       
-      var qr = String(data.qr || "").trim();
-      if (!qr) return sendResponse({ status: "error", message: "No QR data provided" });
+      var rawQr = String(data.qr || "").trim().toUpperCase();
+      if (!rawQr) return sendResponse({ status: "error", message: "No QR data provided" });
+
+      // Extract recognized bill/wallet ID if QR contains URL or extra prefix text
+      var qr = rawQr;
+      var idMatch = rawQr.match(/(?:B-FF|B-OUT|B-ADD|B-GF-REC|B-GF-USE|B-GF|FF|OUT|ADD|GF|USE|BK|WAL|KF)-[A-Z0-9-]+/);
+      if (idMatch) qr = idMatch[0];
       
-      // Check if it's a Wallet Card
-      if (qr.startsWith("WAL-") || qr.length === 10) {
+      // Check if it's a Wallet Card (WAL-, KF-XXXXXX, or 9-10 char card code)
+      if (qr.indexOf("WAL-") === 0 || qr.indexOf("KF-") === 0 || qr.length === 9 || qr.length === 10) {
          var wSheet = getOrCreateSheet("Wallets");
          var wRows = wSheet.getDataRange().getValues();
          for (var i = 1; i < wRows.length; i++) {
-            if (wRows[i][0] === qr || wRows[i][1] === qr) {
+            var wIdCell = String(wRows[i][0] || "").trim().toUpperCase();
+            var wCardCell = String(wRows[i][1] || "").trim().toUpperCase();
+            if (wIdCell === qr || wCardCell === qr) {
                 return sendResponse({
                    status: "success",
                    type: "WALLET",
@@ -1026,42 +1133,49 @@ function doPost(e) {
                 });
             }
          }
-         return sendResponse({ status: "error", message: "Invalid wallet QR" });
+         if (qr.indexOf("WAL-") === 0 || qr.indexOf("KF-") === 0) {
+             return sendResponse({ status: "error", message: "Wallet card " + qr + " not found." });
+         }
       }
       
-      // Else it's an Order/Booking (B-FF-, B-OUT-, B-ADD-, BK-)
+      // Else it's an Order/Booking (FF-, OUT-, ADD-, B-FF-, B-OUT-, B-ADD-, BK-)
       var bSheet = getOrCreateSheet("Bills");
       var bRows = bSheet.getDataRange().getValues();
       var orderFound = null;
       var cId = "";
+      var matchedOrderId = qr;
       
       for (var i = 1; i < bRows.length; i++) {
-         if (bRows[i][0] === qr) {
+         var rowBillId = String(bRows[i][0] || "").trim().toUpperCase();
+         if (rowBillId === qr) {
+            matchedOrderId = String(bRows[i][0]).trim();
             orderFound = {
-               orderId: bRows[i][0],
+               orderId: matchedOrderId,
                date: bRows[i][2],
                time: bRows[i][3],
                status: bRows[i][13],
-               total: bRows[i][10]
+               total: bRows[i][10],
+               adultCount: parseInt(bRows[i][14]) || 0,
+               childCount: parseInt(bRows[i][15]) || 0
             };
             cId = bRows[i][5];
             break;
          }
       }
       
-      if (!orderFound) return sendResponse({ status: "error", message: "Invalid QR Code or Booking not found" });
+      if (!orderFound) return sendResponse({ status: "error", message: "Invalid QR Code or Booking not found (" + qr + ")" });
       
       // Get Items
       var items = [];
       var biSheet = getOrCreateSheet("BillItems");
       var biRows = biSheet.getDataRange().getValues();
       for (var i = 1; i < biRows.length; i++) {
-         if (biRows[i][1] === qr) {
+         if (String(biRows[i][1] || "").trim().toUpperCase() === qr) {
             items.push({
                name: biRows[i][3],
-                 visitorType: biRows[i][6],
-                 qty: biRows[i][7],
-                 zone: biRows[i][4]
+               visitorType: biRows[i][6],
+               qty: biRows[i][7],
+               zone: biRows[i][4]
             });
          }
       }
@@ -1129,18 +1243,37 @@ function doPost(e) {
          return sendResponse({ status: "error", message: "Missing required fields" });
       }
       
-      // Validate Admin/Manager Credentials
-      var staffSheet = getOrCreateSheet("Staff");
-      var staffRows = staffSheet.getDataRange().getValues();
+      // Validate Admin/Manager Credentials (check AdminUsers first, then legacy Staff sheet)
       var isAuthorized = false;
-      for (var i = 1; i < staffRows.length; i++) {
-         if (staffRows[i][2] === authEmail && staffRows[i][3] === authPass) {
-             var role = staffRows[i][4].toUpperCase();
-             if (role === "ADMIN" || role === "MANAGER") {
+      var auSheet = getOrCreateSheet("AdminUsers", ["Email", "PasswordHash", "Role", "Status", "ResetOTP", "OTPExpiry"]);
+      var auRows = auSheet.getDataRange().getValues();
+      var authEmailLower = String(authEmail || "").toLowerCase().trim();
+      var authHash = generateHash(String(authPass || ""));
+      var authClean = String(authPass || "").trim();
+      for (var i = 1; i < auRows.length; i++) {
+         var rMail = String(auRows[i][0] || "").toLowerCase().trim();
+         var rPass = String(auRows[i][1] || "").trim();
+         var rRole = String(auRows[i][2] || "").toUpperCase().trim();
+         var rStatus = String(auRows[i][3] || "ACTIVE").toUpperCase().trim();
+         if (rMail === authEmailLower && rStatus === "ACTIVE" && (rRole === "SUPER_ADMIN" || rRole === "ADMIN" || rRole === "MANAGER")) {
+             if (rPass === authHash || rPass === authPass || rPass === authClean) {
                  isAuthorized = true;
                  break;
              }
          }
+      }
+      if (!isAuthorized) {
+          var staffSheet = getOrCreateSheet("Staff");
+          var staffRows = staffSheet.getDataRange().getValues();
+          for (var i = 1; i < staffRows.length; i++) {
+             if (String(staffRows[i][2] || "").toLowerCase().trim() === authEmailLower && staffRows[i][3] === authPass) {
+                 var role = String(staffRows[i][4] || "").toUpperCase();
+                 if (role === "SUPER_ADMIN" || role === "ADMIN" || role === "MANAGER") {
+                     isAuthorized = true;
+                     break;
+                 }
+             }
+          }
       }
       if (!isAuthorized) return sendResponse({ status: "error", message: "Invalid Manager/Admin credentials." });
       
@@ -1415,102 +1548,7 @@ function doPost(e) {
       return handleFetchTransactionHistory(e, data, session);
     }
 
-    if (action === "loginAdmin") {
-      var email = data.email;
-      var password = data.password;
-      var sheet = getOrCreateSheet("AdminUsers", ["Email", "PasswordHash", "Role", "Status", "ResetOTP", "OTPExpiry"]);
-      
-      // Auto-provision default accounts if empty
-      if (sheet.getLastRow() <= 1) {
-         var defaultHash = generateHash("Admin@2026");
-         sheet.appendRow(["admin@exmail.com", defaultHash, "SUPER_ADMIN", "ACTIVE", "", ""]);
-         sheet.appendRow(["manager@exmail.com", defaultHash, "MANAGER", "ACTIVE", "", ""]);
-         sheet.appendRow(["staff@exmail.com", defaultHash, "COUNTER_STAFF", "ACTIVE", "", ""]);
-      }
-      
-      // Allow raw password match for staff if they manually added "1234" to the sheet
-      var rows = sheet.getDataRange().getValues();
-      var hashedPass = generateHash(password);
-      
-      for (var i = 1; i < rows.length; i++) {
-        var rowEmail = rows[i][0];
-        var rowPass = rows[i][1];
-        var role = rows[i][2];
-        var status = rows[i][3];
-        
-        if (rowEmail === email && status === "ACTIVE") {
-           // Allow raw match or hash match
-           if (rowPass === hashedPass || rowPass === password) {
-               var token = "TKN-" + new Date().getTime() + "-" + Math.floor(Math.random() * 10000);
-               var sessionData = { email: email, role: role };
-               CacheService.getScriptCache().put("SESSION_" + token, JSON.stringify(sessionData), 21600);
-                try { PropertiesService.getScriptProperties().setProperty("SESSION_" + token, JSON.stringify(sessionData)); } catch(e) {}
-               logAdminAction(email, role, "LOGIN_SUCCESS", "Logged in successfully");
-               return sendResponse({ status: "success", token: token, role: role, email: email });
-           }
-        }
-      }
-      
-      logAdminAction(email || "Unknown", "UNKNOWN", "LOGIN_FAILED", "Invalid credentials");
-      return sendResponse({ status: "error", message: "Invalid credentials or inactive account" });
-    }
-
-    if (action === "logoutAdmin") {
-      if (data.token) {
-        var session = validateToken(data.token);
-        if (session) logAdminAction(session.email, session.role, "LOGOUT", "Admin logged out");
-        CacheService.getScriptCache().remove("SESSION_" + data.token);
-      }
-      return sendResponse({ status: "success" });
-    }
-
-    if (action === "requestOTP") {
-      var email = data.email;
-      var sheet = getOrCreateSheet("AdminUsers");
-      var rows = sheet.getDataRange().getValues();
-      for (var i = 1; i < rows.length; i++) {
-        if (rows[i][0] === email && rows[i][3] === "ACTIVE") {
-          var otp = generateOTP();
-          var expiry = new Date(new Date().getTime() + 15*60000).toISOString(); // 15 mins
-          sheet.getRange(i+1, 5).setValue(otp);
-          sheet.getRange(i+1, 6).setValue(expiry);
-          
-          MailApp.sendEmail({
-            to: email,
-            subject: "Kurunji Fun World - Admin Password Reset",
-            body: "Your OTP for password reset is: " + otp + "\nThis OTP is valid for 15 minutes."
-          });
-          
-          logAdminAction(email, rows[i][2], "OTP_REQUESTED", "Password reset OTP requested");
-          return sendResponse({ status: "success", message: "OTP sent to email" });
-        }
-      }
-      return sendResponse({ status: "error", message: "Email not found or inactive" });
-    }
-
-    if (action === "resetPassword") {
-      var email = data.email;
-      var otp = data.otp;
-      var newPassword = data.newPassword;
-      var sheet = getOrCreateSheet("AdminUsers");
-      var rows = sheet.getDataRange().getValues();
-      for (var i = 1; i < rows.length; i++) {
-        if (rows[i][0] === email) {
-          var storedOTP = rows[i][4];
-          var expiry = new Date(rows[i][5]);
-          if (storedOTP == otp && new Date() < expiry) {
-            sheet.getRange(i+1, 2).setValue(generateHash(newPassword));
-            sheet.getRange(i+1, 5).setValue(""); // Clear OTP
-            sheet.getRange(i+1, 6).setValue("");
-            logAdminAction(email, rows[i][2], "PASSWORD_RESET", "Password successfully reset");
-            return sendResponse({ status: "success", message: "Password reset successful" });
-          } else {
-            return sendResponse({ status: "error", message: "Invalid or expired OTP" });
-          }
-        }
-      }
-      return sendResponse({ status: "error", message: "Email not found" });
-    }
+    // Duplicate legacy auth block removed; handled at top of doPost
 
     // --- PUBLIC DATA ENDPOINTS ---
     if (action === "submitFeedback") {
@@ -1999,6 +2037,68 @@ function doPost(e) {
       return sendResponse({ success: true });
     }
 
+    if (action === "deleteBill") {
+      var session = validateToken(data.token);
+      if (!session) return sendResponse({ status: "error", message: "Unauthorized. Please log in again." });
+
+      var roleUpper = String(session.role || "").toUpperCase().trim();
+      if (roleUpper !== "SUPER_ADMIN" && roleUpper !== "ADMIN") {
+        logAdminAction(session.email, session.role, "DELETE_BILL_DENIED", "Non-admin attempted to delete bill: " + (data.transactionId || ""));
+        return sendResponse({ status: "error", message: "Forbidden: Only Admin login can delete bills." });
+      }
+
+      var passcode = String(data.passcode || "").trim();
+      if (passcode !== ADMIN_DELETE_PASSCODE) {
+        logAdminAction(session.email, session.role, "DELETE_BILL_INVALID_PASSCODE", "Wrong passcode for bill: " + (data.transactionId || ""));
+        return sendResponse({ status: "error", message: "Invalid security passcode." });
+      }
+
+      var txnId = String(data.transactionId || "").trim();
+      if (!txnId) return sendResponse({ status: "error", message: "Missing Bill / Transaction ID." });
+
+      var deleteMatching = function(sheetName, colIdx) {
+        var removed = 0;
+        try {
+          var s = getOrCreateSheet(sheetName);
+          var rows = s.getDataRange().getValues();
+          for (var r = rows.length - 1; r >= 1; r--) {
+            if (String(rows[r][colIdx] || "").trim() === txnId) {
+              s.deleteRow(r + 1);
+              removed++;
+            }
+          }
+        } catch(e) {}
+        return removed;
+      };
+
+      var deletedBills = deleteMatching("Bills", 0);
+      var deletedItems = deleteMatching("BillItems", 1);
+      var deletedPay = deleteMatching("Payments", 1);
+      var deletedWt = deleteMatching("WalletTransactions", 0);
+
+      if (deletedBills === 0 && deletedWt === 0) {
+        return sendResponse({ status: "error", message: "Bill not found in records: " + txnId });
+      }
+
+      var reason = String(data.reason || "Admin Deleted").trim();
+      logAdminAction(session.email, session.role, "DELETE_BILL", "Deleted " + txnId + " (Bills:" + deletedBills + ", Items:" + deletedItems + ", Payments:" + deletedPay + ", WT:" + deletedWt + ") Reason: " + reason);
+      return sendResponse({ status: "success", message: "Bill " + txnId + " permanently deleted." });
+    }
+
+    if (action === "updateSocksInventory") {
+      var session = validateToken(data.token);
+      if (!session) return sendResponse({ status: "error", message: "Unauthorized." });
+      var mode = String(data.mode || "ADD").toUpperCase(); // ADD, SET, PRICE
+      var qtyVal = parseInt(data.qty, 10);
+      if (isNaN(qtyVal)) qtyVal = 0;
+      var newPrice = (data.unitPrice !== undefined && data.unitPrice !== null && data.unitPrice !== "") ? parseFloat(data.unitPrice) : null;
+      var newLowAlert = (data.lowStockAlert !== undefined && data.lowStockAlert !== null && data.lowStockAlert !== "") ? parseInt(data.lowStockAlert, 10) : null;
+      var reason = String(data.reason || (mode === "SET" ? "MANUAL_COUNT" : "RESTOCK"));
+      var resInv = adjustSocksStock(qtyVal, reason, session.email, "", newPrice, mode === "SET", newLowAlert);
+      logAdminAction(session.email, session.role, "UPDATE_SOCKS_INV", mode + " qty=" + qtyVal + " price=" + newPrice + " stockAfter=" + resInv.stock);
+      return sendResponse({ status: "success", inventory: resInv, logs: getSocksLogs(15) });
+    }
+
     return sendResponse({ status: "error", message: "Unknown action" });
   } catch(err) {
     return sendResponse({ status: "error", message: err.toString() });
@@ -2187,6 +2287,15 @@ function doGet(e) {
   }
 
 
+  if (action === "fetchSocksInventory") {
+    var token = e.parameter.token;
+    var session = validateToken(token);
+    if (!session) return sendResponse({ status: "error", message: "UNAUTHORIZED" });
+    var inv = readSocksInventory();
+    var logs = getSocksLogs(15);
+    return sendResponse({ status: "success", inventory: inv, logs: logs });
+  }
+
   if (action === "fetchAddons") {
     var token = e.parameter.token;
     var session = validateToken(token);
@@ -2293,6 +2402,30 @@ function doGet(e) {
     var seenTxns = {};
     var seenSignatures = {}; // key: date_time_cust_amt to prevent double-logging legacy duplicates
 
+    // 4b. Load BillItems grouped by BillID for detailed receipts & play hours
+    var itemsByBillId = {};
+    var durationByBillId = {};
+    try {
+        var biSheet = getOrCreateSheet("BillItems");
+        var biRows = biSheet.getDataRange().getValues();
+        for (var i = 1; i < biRows.length; i++) {
+            var bIdKey = String(biRows[i][1] || "").trim();
+            if (!bIdKey) continue;
+            var pName = String(biRows[i][3] || "");
+            var vType = String(biRows[i][6] || "");
+            var qty = parseInt(biRows[i][7]) || 1;
+            var total = parseFloat(biRows[i][9]) || 0;
+            if (!itemsByBillId[bIdKey]) itemsByBillId[bIdKey] = [];
+            var label = pName;
+            if (vType && vType !== "Mixed" && vType !== "Any") label += " (" + vType + ")";
+            itemsByBillId[bIdKey].push(label + " x" + qty + " - ₹" + total);
+            var durMatch = pName.match(/\[([^\]]+)\]/);
+            if (durMatch && !durationByBillId[bIdKey]) {
+                durationByBillId[bIdKey] = durMatch[1];
+            }
+        }
+    } catch(e) {}
+
     // 5. Load Bills Sheet (Primary source of truth for all POS modules)
     var bSheet = getOrCreateSheet("Bills");
     var bRows = bSheet.getDataRange().getValues();
@@ -2364,7 +2497,9 @@ function doGet(e) {
             staff: String(bRows[i][4] || "staff"),
             status: String(bRows[i][13]) || "COMPLETED",
             adultCount: parseInt(bRows[i][14]) || 0,
-            childCount: parseInt(bRows[i][15]) || 0
+            childCount: parseInt(bRows[i][15]) || 0,
+            duration: durationByBillId[orderId] || "",
+            items: itemsByBillId[orderId] || []
         });
     }
 
@@ -2792,4 +2927,124 @@ function doGet(e) {
 } catch (err) {
   return sendResponse({ status: "error", message: "Server Error: " + err.toString() });
 }
+}
+
+// ------------------------------------------
+// GRIP SOCKS INVENTORY HELPERS
+// ------------------------------------------
+function getOrInitSocksInventorySheet() {
+  var sheet = getOrCreateSheet("SocksInventory", ["ItemID", "Name", "CurrentStock", "UnitPrice", "LowStockAlert", "UpdatedAt", "UpdatedBy"]);
+  if (sheet.getLastRow() <= 1) {
+    sheet.appendRow(["PROD-01", "Grip Socks", 100, 105, 20, new Date().toISOString(), "SYSTEM"]);
+  }
+  getOrCreateSheet("SocksStockLogs", ["LogID", "Timestamp", "ItemID", "ChangeQty", "StockAfter", "Reason", "StaffID", "BillID"]);
+  return sheet;
+}
+
+function readSocksInventory() {
+  var sheet = getOrInitSocksInventorySheet();
+  var rows = sheet.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    if (rows[i][0]) {
+      return {
+        itemId: String(rows[i][0]),
+        name: String(rows[i][1] || "Grip Socks"),
+        stock: parseInt(rows[i][2], 10) || 0,
+        unitPrice: parseFloat(rows[i][3]) || 105,
+        lowStockAlert: parseInt(rows[i][4], 10) || 20,
+        updatedAt: String(rows[i][5] || ""),
+        updatedBy: String(rows[i][6] || "")
+      };
+    }
+  }
+  return { itemId: "PROD-01", name: "Grip Socks", stock: 100, unitPrice: 105, lowStockAlert: 20, updatedAt: "", updatedBy: "" };
+}
+
+function getSocksLogs(limit) {
+  getOrInitSocksInventorySheet();
+  var logSheet = getOrCreateSheet("SocksStockLogs");
+  var rows = logSheet.getDataRange().getValues();
+  var list = [];
+  var max = limit || 15;
+  for (var i = rows.length - 1; i >= 1 && list.length < max; i--) {
+    if (!rows[i][0]) continue;
+    list.push({
+      logId: String(rows[i][0]),
+      timestamp: String(rows[i][1]),
+      itemId: String(rows[i][2]),
+      changeQty: parseInt(rows[i][3], 10) || 0,
+      stockAfter: parseInt(rows[i][4], 10) || 0,
+      reason: String(rows[i][5] || ""),
+      staff: String(rows[i][6] || ""),
+      billId: String(rows[i][7] || "")
+    });
+  }
+  return list;
+}
+
+function adjustSocksStock(qtyVal, reason, staffEmail, billId, newUnitPrice, isAbsoluteSet, newLowAlert) {
+  var lock = LockService.getScriptLock();
+  try { lock.waitLock(5000); } catch(e) {}
+
+  var sheet = getOrInitSocksInventorySheet();
+  var rows = sheet.getDataRange().getValues();
+  var rowIdx = 2;
+  var currentStock = 0;
+  var unitPrice = 105;
+  var lowAlert = 20;
+
+  if (rows.length > 1) {
+    currentStock = parseInt(rows[1][2], 10);
+    if (isNaN(currentStock)) currentStock = 0;
+    unitPrice = parseFloat(rows[1][3]) || 105;
+    lowAlert = parseInt(rows[1][4], 10) || 20;
+  }
+
+  var nextStock = isAbsoluteSet ? Math.max(0, qtyVal) : Math.max(0, currentStock + qtyVal);
+  var delta = nextStock - currentStock;
+  if (newUnitPrice !== null && !isNaN(newUnitPrice) && newUnitPrice >= 0) {
+    unitPrice = newUnitPrice;
+  }
+  if (newLowAlert !== null && !isNaN(newLowAlert) && newLowAlert >= 0) {
+    lowAlert = newLowAlert;
+  }
+  var nowIso = new Date().toISOString();
+
+  sheet.getRange(rowIdx, 3).setValue(nextStock);
+  sheet.getRange(rowIdx, 4).setValue(unitPrice);
+  sheet.getRange(rowIdx, 5).setValue(lowAlert);
+  sheet.getRange(rowIdx, 6).setValue(nowIso);
+  sheet.getRange(rowIdx, 7).setValue(staffEmail || "staff");
+
+  // Also sync Grip Socks default price in Products sheet if updated
+  if (newUnitPrice !== null && !isNaN(newUnitPrice) && newUnitPrice >= 0) {
+    try {
+      var prodSheet = getOrCreateSheet("Products");
+      var pRows = prodSheet.getDataRange().getValues();
+      for (var p = 1; p < pRows.length; p++) {
+        if (String(pRows[p][0]) === "PROD-01" || String(pRows[p][1] || "").toLowerCase().indexOf("socks") !== -1) {
+          prodSheet.getRange(p + 1, 4).setValue(unitPrice);
+          prodSheet.getRange(p + 1, 5).setValue(0);
+          break;
+        }
+      }
+    } catch(e) {}
+  }
+
+  if (delta !== 0 || newUnitPrice !== null) {
+    var logSheet = getOrCreateSheet("SocksStockLogs");
+    var logId = "SLG-" + new Date().getTime();
+    logSheet.appendRow([logId, nowIso, "PROD-01", delta, nextStock, reason || "ADJUST", staffEmail || "staff", billId || ""]);
+  }
+
+  try { lock.releaseLock(); } catch(e) {}
+  return {
+    itemId: "PROD-01",
+    name: "Grip Socks",
+    stock: nextStock,
+    unitPrice: unitPrice,
+    lowStockAlert: lowAlert,
+    updatedAt: nowIso,
+    updatedBy: staffEmail || "staff"
+  };
 }

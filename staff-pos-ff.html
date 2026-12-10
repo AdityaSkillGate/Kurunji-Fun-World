@@ -5,9 +5,29 @@
     <!-- Instant Pre-Render Staff Auth Security Guard -->
     <script>
       (function() {
-        var token = sessionStorage.getItem('adminToken') || localStorage.getItem('adminToken');
-        if (!token) {
-          window.location.replace('staff-login.html');
+        document.documentElement.classList.add('pos-auth-pending');
+        try {
+          localStorage.removeItem('adminToken');
+          localStorage.removeItem('adminRole');
+          localStorage.removeItem('adminEmail');
+        } catch (e) {}
+        var token = sessionStorage.getItem('adminToken') || '';
+        var email = sessionStorage.getItem('adminEmail') || '';
+        var expiresAt = parseInt(sessionStorage.getItem('adminExpiresAt') || '0', 10);
+        var lastActivity = parseInt(sessionStorage.getItem('adminLastActivity') || '0', 10);
+        var now = Date.now();
+        var invalid = (!token || !email || token === 'TKN-STAFF-ACTIVE' || token === 'mock-token-123');
+        var expired = (!expiresAt || now > expiresAt);
+        var idle = (!lastActivity || (now - lastActivity > 30 * 60 * 1000));
+        if (invalid || expired || idle) {
+          sessionStorage.removeItem('adminToken');
+          sessionStorage.removeItem('adminRole');
+          sessionStorage.removeItem('adminEmail');
+          sessionStorage.removeItem('adminLoginAt');
+          sessionStorage.removeItem('adminExpiresAt');
+          sessionStorage.removeItem('adminLastActivity');
+          var reason = invalid ? 'auth' : (expired ? 'expired' : 'idle');
+          window.location.replace('staff-login.html?reason=' + reason);
         }
       })();
     </script>
@@ -25,7 +45,7 @@
     
     <!-- Tailwind CSS -->
     <link rel="stylesheet" href="assets/css/tailwind.css" />
-    <link href="assets/css/pos.css" rel="stylesheet" />
+    <link href="assets/css/pos.css?v=22" rel="stylesheet" />
   </head>
   <body class="bg-slate-100 font-body min-h-screen flex flex-col text-slate-800" id="app-body">
     
@@ -69,6 +89,15 @@
             <input type="tel" id="cust-phone" placeholder="Optional mobile" maxlength="10" class="w-full rounded-xl border-slate-300 text-sm focus:border-primary focus:ring-primary py-2 px-3 bg-slate-50/50" />
           </div>
         </div>
+
+        <div class="pos-date-card">
+          <label for="bill-date" class="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-base text-primary">calendar_today</span>
+            <span>Bill Date</span>
+            <span id="bill-date-badge" class="pos-date-badge pos-date-badge--today">Today</span>
+          </label>
+          <input type="date" id="bill-date" class="rounded-lg border border-slate-300 text-xs font-bold text-slate-800 px-2.5 py-1.5 bg-white focus:border-primary focus:ring-primary" />
+        </div>
       </section>
 
       <!-- STEP 2: Tickets Selection & Pricing -->
@@ -101,8 +130,8 @@
                     </div>
                 </div>
                 <div class="flex items-center gap-2">
-                    <button style="padding-left: 5px; padding-right: 5px; type="button" onclick="updateQty('child', -1)" class="w-9 h-9 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-xl font-bold text-lg flex items-center justify-center transition-colors shadow-sm">-</button>
-                    <input style="padding: 0px;" type="number" id="child-qty" value="0" min="0" max="50" class="w-12 h-9 border border-slate-300 rounded-xl text-center font-bold text-base bg-white" readonly />
+                    <button style="padding-left: 5px; padding-right: 5px;" type="button" onclick="updateQty('child', -1)" class="w-9 h-9 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-xl font-bold text-lg flex items-center justify-center transition-colors shadow-sm">-</button>
+                    <input style="padding: 0px;" type="number" id="child-qty" value="0" min="0" max="50" class="no-spinner w-14 h-9 border border-slate-300 rounded-xl text-center font-bold text-base bg-white" readonly />
                     <button style="padding-left: 5px; padding-right: 5px; margin-right: 10px;" type="button" onclick="updateQty('child', 1)" class="w-9 h-9 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-xl font-bold text-lg flex items-center justify-center transition-colors shadow-sm">+</button>
                 </div>
             </div>
@@ -119,8 +148,8 @@
                     </div>
                 </div>
                 <div class="flex items-center gap-2">
-                    <button style="padding-left: 5px; padding-right: 5px; type="button" onclick="updateQty('adult', -1)" class="w-9 h-9 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-xl font-bold text-lg flex items-center justify-center transition-colors shadow-sm">-</button>
-                    <input style="padding: 0px;" type="number" id="adult-qty" value="0" min="0" max="50" class="w-12 h-9 border border-slate-300 rounded-xl text-center font-bold text-base bg-white" readonly />
+                    <button style="padding-left: 5px; padding-right: 5px;" type="button" onclick="updateQty('adult', -1)" class="w-9 h-9 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-xl font-bold text-lg flex items-center justify-center transition-colors shadow-sm">-</button>
+                    <input style="padding: 0px;" type="number" id="adult-qty" value="0" min="0" max="50" class="no-spinner w-14 h-9 border border-slate-300 rounded-xl text-center font-bold text-base bg-white" readonly />
                     <button style="padding-left: 5px; padding-right: 5px; margin-right: 10px;" type="button" onclick="updateQty('adult', 1)" class="w-9 h-9 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-xl font-bold text-lg flex items-center justify-center transition-colors shadow-sm">+</button>
                 </div>
             </div>
@@ -136,22 +165,46 @@
                     <span class="material-symbols-outlined text-xs">restart_alt</span> Reset Defaults
                 </button>
             </div>
-            <div class="grid grid-cols-2 gap-2.5 pt-1">
-                <div class="bg-white border border-slate-200 rounded-xl p-2 flex items-center justify-between">
-                    <span class="text-slate-600 font-medium">Child (₹):</span>
-                    <input type="number" id="custom-child-price" value="599" min="0" step="50" onchange="onCustomPriceChange()" onkeyup="onCustomPriceChange()" class="w-16 text-right font-bold text-primary border-0 p-0 focus:ring-0 text-sm bg-transparent" />
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                <div class="bg-white border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                    <span class="text-slate-600 font-medium whitespace-nowrap">Child (₹):</span>
+                    <input type="number" id="custom-child-price" value="599" min="0" step="1" onchange="onCustomPriceChange()" oninput="onCustomPriceChange()" class="no-spinner w-28 text-right font-bold text-primary border border-slate-200 rounded-lg px-2 py-1 focus:border-primary focus:ring-1 focus:ring-primary text-sm bg-slate-50" />
                 </div>
-                <div class="bg-white border border-slate-200 rounded-xl p-2 flex items-center justify-between">
-                    <span class="text-slate-600 font-medium">Adult (₹):</span>
-                    <input type="number" id="custom-adult-price" value="899" min="0" step="50" onchange="onCustomPriceChange()" onkeyup="onCustomPriceChange()" class="w-16 text-right font-bold text-indigo-600 border-0 p-0 focus:ring-0 text-sm bg-transparent" />
+                <div class="bg-white border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                    <span class="text-slate-600 font-medium whitespace-nowrap">Adult (₹):</span>
+                    <input type="number" id="custom-adult-price" value="899" min="0" step="1" onchange="onCustomPriceChange()" oninput="onCustomPriceChange()" class="no-spinner w-28 text-right font-bold text-indigo-600 border border-slate-200 rounded-lg px-2 py-1 focus:border-primary focus:ring-1 focus:ring-primary text-sm bg-slate-50" />
                 </div>
+            </div>
+        </div>
+
+        <!-- Play Hours / Timing Selection -->
+        <div class="ff-duration-card text-xs">
+            <div class="flex items-center justify-between gap-2">
+                <span class="font-bold text-slate-800 flex items-center gap-2">
+                    <span class="material-symbols-outlined text-base text-orange-600">schedule</span>
+                    Play Timing / Hours Count:
+                </span>
+                <span class="text-xs font-bold text-orange-600 bg-white border border-orange-200 px-2 py-0.5 rounded-full" id="ff-hours-badge">1 Hour</span>
+            </div>
+            <div class="ff-hours-grid" id="ff-hours-pills">
+                <button type="button" onclick="selectFFDuration('1 Hour', this)" class="ff-hour-pill border-2 border-primary bg-blue-50 text-primary">1 Hr</button>
+                <button type="button" onclick="selectFFDuration('1.30 Hours', this)" class="ff-hour-pill border border-slate-300 bg-white text-slate-700 hover:border-primary">1.30 Hrs</button>
+                <button type="button" onclick="selectFFDuration('2 Hours', this)" class="ff-hour-pill border border-slate-300 bg-white text-slate-700 hover:border-primary">2 Hrs</button>
+                <button type="button" onclick="selectFFDuration('2.30 Hours', this)" class="ff-hour-pill border border-slate-300 bg-white text-slate-700 hover:border-primary">2.30 Hrs</button>
+                <button type="button" onclick="selectFFDuration('3 Hours', this)" class="ff-hour-pill border border-slate-300 bg-white text-slate-700 hover:border-primary">3 Hrs</button>
+                <button type="button" onclick="selectFFDuration('4 Hours', this)" class="ff-hour-pill border border-slate-300 bg-white text-slate-700 hover:border-primary">4 Hrs</button>
+                <button type="button" onclick="selectFFDuration('Full Day', this)" class="ff-hour-pill border border-slate-300 bg-white text-slate-700 hover:border-primary">Full Day</button>
+            </div>
+            <div class="ff-custom-hours-row">
+                <label for="ff-hours-input" class="text-xs font-semibold text-slate-700 whitespace-nowrap">Custom Hours:</label>
+                <input type="text" id="ff-hours-input" value="1 Hour" placeholder="e.g. 2.30 Hours" oninput="onFFDurationInput()" class="flex-1 rounded-xl border border-slate-300 text-xs sm:text-sm font-bold text-slate-800 py-2 px-3 bg-white focus:border-primary" />
             </div>
         </div>
       </section>
 
       <!-- STEP 3: Grand Total & Breakdown -->
       <section class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">
-        <div class="flex items-center gap-2 border-b border-slate-100 pb-2.5">
+        <div class="flex items-center gap-2 border-b border-slate-100 pb-2">
           <span class="w-6 h-6 rounded-full bg-blue-100 text-primary font-bold text-xs flex items-center justify-center">3</span>
           <h2 class="font-bold text-slate-800 text-sm sm:text-base">Order Breakdown &amp; Total</h2>
         </div>
@@ -174,28 +227,6 @@
                 <span class="text-primary font-black" id="grand-total-display">₹0</span>
             </div>
         </div>
-        <!-- Custom Rate Controls (Default + Custom Override) -->
-        <!-- <div class="bg-slate-100/80 border border-slate-200 rounded-2xl p-3 space-y-2 text-xs">
-            <div class="flex items-center justify-between">
-                <span class="font-bold text-slate-700 flex items-center gap-1">
-                    <span class="material-symbols-outlined text-sm text-primary">tune</span>
-                    Ticket Pricing Mode:
-                </span>
-                <button type="button" onclick="resetDefaultFFPrices()" id="ff-reset-prices-btn" class="text-primary hover:underline font-bold text-[11px] flex items-center gap-0.5">
-                    <span class="material-symbols-outlined text-xs">restart_alt</span> Reset Defaults
-                </button>
-            </div>
-            <div class="grid grid-cols-2 gap-2.5 pt-1">
-                <div class="bg-white border border-slate-200 rounded-xl p-2 flex items-center justify-between">
-                    <span class="text-slate-600 font-medium">Child (₹):</span>
-                    <input type="number" id="custom-child-price" value="599" min="0" step="50" onchange="onCustomPriceChange()" onkeyup="onCustomPriceChange()" class="w-16 text-right font-bold text-primary border-0 p-0 focus:ring-0 text-sm bg-transparent" />
-                </div>
-                <div class="bg-white border border-slate-200 rounded-xl p-2 flex items-center justify-between">
-                    <span class="text-slate-600 font-medium">Adult (₹):</span>
-                    <input type="number" id="custom-adult-price" value="899" min="0" step="50" onchange="onCustomPriceChange()" onkeyup="onCustomPriceChange()" class="w-16 text-right font-bold text-indigo-600 border-0 p-0 focus:ring-0 text-sm bg-transparent" />
-                </div>
-            </div>
-        </div> -->
       </section>
 
       <!-- STEP 4: Coupon Code -->
@@ -219,7 +250,7 @@
           <h2 class="font-bold text-slate-800 text-sm sm:text-base">Payment Method</h2>
         </div>
 
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div class="payment-grid-5">
             <label class="border-2 border-primary bg-blue-50/70 text-primary font-bold rounded-xl p-2.5 flex flex-col items-center justify-center cursor-pointer transition-all payment-method-card" data-mode="Cash">
                 <input type="radio" name="payment-method" value="Cash" checked class="hidden" />
                 <span class="material-symbols-outlined text-xl mb-0.5">payments</span>
@@ -228,7 +259,7 @@
             <label class="border-2 border-slate-200 hover:border-slate-300 text-slate-700 font-bold rounded-xl p-2.5 flex flex-col items-center justify-center cursor-pointer transition-all payment-method-card" data-mode="UPI">
                 <input type="radio" name="payment-method" value="UPI" class="hidden" />
                 <span class="material-symbols-outlined text-xl mb-0.5">qr_code_2</span>
-                <span class="text-xs">UPI</span>
+                <span class="text-xs">UPI / GPay</span>
             </label>
             <label class="border-2 border-slate-200 hover:border-slate-300 text-slate-700 font-bold rounded-xl p-2.5 flex flex-col items-center justify-center cursor-pointer transition-all payment-method-card" data-mode="Card">
                 <input type="radio" name="payment-method" value="Card" class="hidden" />
@@ -240,6 +271,48 @@
                 <span class="material-symbols-outlined text-xl mb-0.5">language</span>
                 <span class="text-xs">Online</span>
             </label>
+            <label class="border-2 border-slate-200 hover:border-slate-300 text-slate-700 font-bold rounded-xl p-2.5 flex flex-col items-center justify-center cursor-pointer transition-all payment-method-card" data-mode="Split">
+                <input type="radio" name="payment-method" value="Split" class="hidden" />
+                <span class="material-symbols-outlined text-xl mb-0.5">call_split</span>
+                <span class="text-xs">Split / 2-Way</span>
+            </label>
+        </div>
+
+        <!-- 2-Way Split Payment Controls -->
+        <div id="split-payment-box" class="split-payment-panel hidden">
+            <div class="flex items-center justify-between gap-2 border-b border-blue-200 pb-2">
+                <span class="text-xs font-bold text-slate-800 flex items-center gap-2">
+                    <span class="material-symbols-outlined text-sm text-primary">call_split</span>
+                    2-Way Payment (Total: <strong id="split-total-label" class="text-primary">₹0</strong>)
+                </span>
+                <span id="split-status-badge" class="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-600">Enter amounts</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div class="bg-white border border-slate-200 rounded-xl p-2 flex items-center justify-between gap-2">
+                    <select id="split-mode-1" class="rounded-lg border-slate-300 text-xs font-bold py-1.5 px-2 bg-slate-50 focus:border-primary">
+                        <option value="UPI" selected>UPI / GPay</option>
+                        <option value="Cash">Cash</option>
+                        <option value="Card">Card</option>
+                        <option value="Online">Online</option>
+                    </select>
+                    <div class="flex items-center gap-1">
+                        <span class="text-xs font-bold text-slate-500">₹</span>
+                        <input type="number" id="split-amt-1" min="0" step="1" placeholder="0" class="no-spinner w-24 text-right font-bold text-sm text-slate-900 border border-slate-200 rounded-lg px-2 py-1 bg-slate-50 focus:border-primary" />
+                    </div>
+                </div>
+                <div class="bg-white border border-slate-200 rounded-xl p-2 flex items-center justify-between gap-2">
+                    <select id="split-mode-2" class="rounded-lg border-slate-300 text-xs font-bold py-1.5 px-2 bg-slate-50 focus:border-primary">
+                        <option value="Cash" selected>Cash</option>
+                        <option value="UPI">UPI / GPay</option>
+                        <option value="Card">Card</option>
+                        <option value="Online">Online</option>
+                    </select>
+                    <div class="flex items-center gap-1">
+                        <span class="text-xs font-bold text-slate-500">₹</span>
+                        <input type="number" id="split-amt-2" min="0" step="1" placeholder="0" class="no-spinner w-24 text-right font-bold text-sm text-slate-900 border border-slate-200 rounded-lg px-2 py-1 bg-slate-50 focus:border-primary" />
+                    </div>
+                </div>
+            </div>
         </div>
       </section>
 
@@ -306,6 +379,10 @@
                         <span class="text-slate-500">Bill No</span>
                         <span class="font-semibold text-slate-800 font-mono text-xs" id="receipt-bill"></span>
                     </div>
+                    <div class="flex justify-between" id="receipt-duration-row">
+                        <span class="text-slate-500">Play Hours</span>
+                        <span class="font-bold text-orange-600" id="receipt-duration">1 Hour</span>
+                    </div>
                     <div class="pt-2 border-t border-dashed border-slate-200 space-y-1">
                         <div class="flex justify-between font-semibold text-slate-800" id="receipt-child-row">
                             <span>Child Pass x<span id="receipt-c-qty"></span></span>
@@ -356,11 +433,11 @@
     </div>
 
     <!-- Scripts -->
-    <script src="assets/js/pos-data.js?v=20"></script>
-    <script src="assets/js/pos-sync.js?v=20"></script>
-    <script src="assets/js/api.js?v=20"></script>
-    <script src="assets/js/pos-share.js?v=20"></script>
-    <script src="assets/js/staff-auth.js?v=20"></script>
-    <script src="assets/js/pos-ff.js?v=20"></script>
+    <script src="assets/js/pos-data.js?v=22"></script>
+    <script src="assets/js/pos-sync.js?v=22"></script>
+    <script src="assets/js/api.js?v=22"></script>
+    <script src="assets/js/pos-share.js?v=22"></script>
+    <script src="assets/js/staff-auth.js?v=22"></script>
+    <script src="assets/js/pos-ff.js?v=22"></script>
   </body>
 </html>

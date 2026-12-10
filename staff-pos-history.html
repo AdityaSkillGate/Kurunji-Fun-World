@@ -5,9 +5,29 @@
     <!-- Instant Pre-Render Staff Auth Security Guard -->
     <script>
       (function() {
-        var token = sessionStorage.getItem('adminToken') || localStorage.getItem('adminToken');
-        if (!token) {
-          window.location.replace('staff-login.html');
+        document.documentElement.classList.add('pos-auth-pending');
+        try {
+          localStorage.removeItem('adminToken');
+          localStorage.removeItem('adminRole');
+          localStorage.removeItem('adminEmail');
+        } catch (e) {}
+        var token = sessionStorage.getItem('adminToken') || '';
+        var email = sessionStorage.getItem('adminEmail') || '';
+        var expiresAt = parseInt(sessionStorage.getItem('adminExpiresAt') || '0', 10);
+        var lastActivity = parseInt(sessionStorage.getItem('adminLastActivity') || '0', 10);
+        var now = Date.now();
+        var invalid = (!token || !email || token === 'TKN-STAFF-ACTIVE' || token === 'mock-token-123');
+        var expired = (!expiresAt || now > expiresAt);
+        var idle = (!lastActivity || (now - lastActivity > 30 * 60 * 1000));
+        if (invalid || expired || idle) {
+          sessionStorage.removeItem('adminToken');
+          sessionStorage.removeItem('adminRole');
+          sessionStorage.removeItem('adminEmail');
+          sessionStorage.removeItem('adminLoginAt');
+          sessionStorage.removeItem('adminExpiresAt');
+          sessionStorage.removeItem('adminLastActivity');
+          var reason = invalid ? 'auth' : (expired ? 'expired' : 'idle');
+          window.location.replace('staff-login.html?reason=' + reason);
         }
       })();
     </script>
@@ -21,7 +41,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="assets/css/tailwind.css" />
     
-    <link href="assets/css/pos.css" rel="stylesheet" />
+    <link href="assets/css/pos.css?v=22" rel="stylesheet" />
   </head>
   <body class="bg-surface font-body flex flex-col overflow-hidden text-slate-800" style="height:100dvh;height:100vh;" id="app-body">
     
@@ -290,12 +310,137 @@
         </div>
     </div>
     
-    <script src="assets/js/pos-data.js?v=20"></script>
-    <script src="assets/js/pos-sync.js?v=20"></script>
-    <script src="assets/js/api.js?v=20"></script>
-    <script src="assets/js/staff-auth.js?v=20"></script>
-    <script src="assets/js/pos-share.js?v=20"></script>
-    <script src="assets/js/pos-history.js?v=20"></script>
+    <!-- Receipt Modal for Printing & Sharing Past Bills -->
+    <div id="receipt-modal" class="fixed inset-0 bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-50 overflow-y-auto hidden">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm max-h-[92vh] overflow-hidden flex flex-col relative my-auto">
+            <input type="hidden" id="cust-name" value="Walk-in Guest" />
+            <input type="hidden" id="cust-phone" value="" />
+            <input type="hidden" id="adult-count" value="0" />
+            <input type="hidden" id="child-count" value="0" />
+
+            <div class="bg-green-600 text-white px-4 py-3.5 flex items-center justify-between shrink-0 shadow-md">
+                <span class="font-bold text-xs uppercase tracking-wider bg-black/20 px-2.5 py-1 rounded-full">Past Bill Reprint</span>
+                <h2 class="text-base font-bold leading-tight">Bill Receipt</h2>
+                <button type="button" onclick="closeReceiptModal()" class="text-white/90 hover:text-white bg-black/20 hover:bg-black/30 p-1.5 rounded-full flex items-center justify-center transition-colors" title="Close">
+                    <span class="material-symbols-outlined text-xl">close</span>
+                </button>
+            </div>
+
+            <div class="p-4 sm:p-5 overflow-y-auto flex-1 text-sm space-y-3" id="print-area">
+                <div class="text-center border-b border-dashed border-slate-300 pb-3">
+                    <h3 class="font-bold text-base text-slate-800">KURUNJI FUN WORLD</h3>
+                    <p class="text-xs text-slate-500 font-medium" id="receipt-zone-label">Official Bill Receipt</p>
+                </div>
+
+                <div class="space-y-1.5 text-xs sm:text-sm">
+                    <div class="flex justify-between">
+                        <span class="text-slate-500">Date &amp; Time</span>
+                        <span class="font-semibold text-slate-800" id="receipt-date"></span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-slate-500">Bill No</span>
+                        <span class="font-semibold text-slate-800 font-mono text-xs" id="receipt-bill"></span>
+                    </div>
+                    <div class="flex justify-between" id="receipt-cust-row">
+                        <span class="text-slate-500">Customer</span>
+                        <span class="font-semibold text-slate-800" id="receipt-cust-name"></span>
+                    </div>
+                    <div class="flex justify-between hidden" id="receipt-duration-row">
+                        <span class="text-slate-500">Play Hours</span>
+                        <span class="font-bold text-orange-600" id="receipt-duration"></span>
+                    </div>
+                    <div class="flex justify-between hidden" id="receipt-card-row">
+                        <span class="text-slate-500">Card Number</span>
+                        <span class="font-bold text-slate-900 font-mono" id="receipt-card"></span>
+                    </div>
+
+                    <div class="pt-2 border-t border-dashed border-slate-200 space-y-1" id="receipt-items"></div>
+
+                    <div class="flex justify-between pt-2 border-t border-slate-200 text-base font-bold text-slate-900">
+                        <span>Total Paid</span>
+                        <span id="receipt-total" class="text-primary"></span>
+                    </div>
+                    <div class="flex justify-between text-xs text-slate-600">
+                        <span>Payment Mode</span>
+                        <span class="font-semibold text-slate-800" id="receipt-mode"></span>
+                    </div>
+
+                    <div id="qr-container" class="pt-2 border-t border-dashed border-slate-200 flex flex-col items-center hidden">
+                        <img id="receipt-qr" src="" alt="QR Code" class="w-24 h-24 mb-1" />
+                        <span class="text-[11px] text-slate-500 font-bold" id="receipt-qr-text">Scan for Check-in / Verification</span>
+                    </div>
+
+                    <div class="text-center text-[10px] text-slate-400">
+                        Thank you for visiting Kurunji Fun World!
+                    </div>
+                </div>
+            </div>
+
+            <div class="p-3 bg-slate-50 border-t border-slate-200 shrink-0 space-y-2">
+                <div class="grid grid-cols-4 gap-1.5" style="grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.25rem;">
+                    <button id="print-btn" class="bg-white border border-slate-300 text-slate-700 py-1.5 rounded-lg font-semibold hover:bg-slate-100 transition-colors flex items-center justify-center gap-1 text-xs"><span class="material-symbols-outlined text-sm">print</span> Print</button>
+                    <button id="pdf-btn" class="bg-white border border-slate-300 text-slate-700 py-1.5 rounded-lg font-semibold hover:bg-slate-100 transition-colors flex items-center justify-center gap-1 text-xs"><span class="material-symbols-outlined text-sm">picture_as_pdf</span> PDF</button>
+                    <button id="wa-btn" class="bg-white border border-slate-300 text-slate-700 py-1.5 rounded-lg font-semibold hover:bg-slate-100 transition-colors flex items-center justify-center gap-1 text-xs text-green-600"><span class="material-symbols-outlined text-sm">chat</span> Share</button>
+                    <button id="email-btn" class="bg-white border border-slate-300 text-slate-700 py-1.5 rounded-lg font-semibold hover:bg-slate-100 transition-colors flex items-center justify-center gap-1 text-xs"><span class="material-symbols-outlined text-sm">mail</span> Email</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Admin-Only Delete Bill Modal -->
+    <div id="delete-bill-modal" class="fixed inset-0 bg-slate-900/60 flex items-center justify-center z-50 hidden">
+        <div class="bg-white rounded-xl shadow-2xl w-full max-w-md overflow-hidden flex flex-col m-4">
+            <div class="bg-red-600 text-white p-4 text-center" style="background-color: #b91c1c; color: #ffffff;">
+                <h2 class="text-lg font-bold flex items-center justify-center gap-2">
+                    <span class="material-symbols-outlined">delete_forever</span> Delete Bill (Admin Only)
+                </h2>
+            </div>
+
+            <form id="delete-bill-form" class="p-5">
+                <input type="hidden" id="delete-txn-id" />
+
+                <div class="bg-red-50 border border-red-200 p-3 rounded-lg mb-4 text-sm">
+                    <div class="flex justify-between font-bold text-slate-800 mb-1">
+                        <span id="delete-display-id" class="font-mono"></span>
+                        <span id="delete-display-amt" class="text-red-700 font-bold"></span>
+                    </div>
+                    <div class="text-slate-600 text-xs" id="delete-display-cust"></div>
+                </div>
+
+                <div class="mb-3">
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Admin Security Passcode *</label>
+                    <div class="auth-input-wrap">
+                        <input type="password" id="delete-passcode" class="w-full rounded border-slate-300 text-sm py-2 px-3 focus:border-red-500" style="padding-right: 2.75rem;" placeholder="Enter Admin Passcode" required autocomplete="off" />
+                        <button type="button" id="toggle-delete-pass-btn" class="auth-eye-btn" aria-label="Show passcode" onclick="togglePasswordVisibility('delete-passcode', 'toggle-delete-pass-icon', this)">
+                            <span class="material-symbols-outlined text-lg" id="toggle-delete-pass-icon">visibility</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="mb-4">
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Reason for Deletion (Optional)</label>
+                    <input type="text" id="delete-reason" class="w-full rounded border-slate-300 text-sm py-2 px-3 focus:border-red-500" placeholder="Duplicate test bill / wrong entry..." />
+                </div>
+
+                <div id="delete-error" class="hidden bg-red-100 text-red-700 p-3 rounded mb-4 text-xs font-bold"></div>
+
+                <div class="flex gap-3">
+                    <button type="button" id="delete-cancel-btn" onclick="closeDeleteBillModal()" class="flex-1 bg-white border border-slate-300 text-slate-700 py-2.5 rounded-lg text-sm font-bold hover:bg-slate-50 transition-colors">Cancel</button>
+                    <button type="submit" id="delete-submit-btn" class="flex-1 bg-red-600 text-white py-2.5 rounded-lg text-sm font-bold hover:bg-red-700 transition-colors flex items-center justify-center gap-2">
+                        <span class="material-symbols-outlined text-base">delete</span>
+                        <span>Delete Permanently</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script src="assets/js/pos-data.js?v=22"></script>
+    <script src="assets/js/pos-sync.js?v=22"></script>
+    <script src="assets/js/api.js?v=22"></script>
+    <script src="assets/js/staff-auth.js?v=22"></script>
+    <script src="assets/js/pos-share.js?v=22"></script>
+    <script src="assets/js/pos-history.js?v=22"></script>
   </body>
 </html>
 

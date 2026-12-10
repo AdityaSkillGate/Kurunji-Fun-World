@@ -2,6 +2,35 @@
 <html lang="en" class="scroll-smooth">
   <head>
     <link rel="icon" type="image/png" href="assets/images/favicon.png">
+    <!-- Instant Pre-Render Staff Auth Security Guard -->
+    <script>
+      (function() {
+        document.documentElement.classList.add('pos-auth-pending');
+        try {
+          localStorage.removeItem('adminToken');
+          localStorage.removeItem('adminRole');
+          localStorage.removeItem('adminEmail');
+        } catch (e) {}
+        var token = sessionStorage.getItem('adminToken') || '';
+        var email = sessionStorage.getItem('adminEmail') || '';
+        var expiresAt = parseInt(sessionStorage.getItem('adminExpiresAt') || '0', 10);
+        var lastActivity = parseInt(sessionStorage.getItem('adminLastActivity') || '0', 10);
+        var now = Date.now();
+        var invalid = (!token || !email || token === 'TKN-STAFF-ACTIVE' || token === 'mock-token-123');
+        var expired = (!expiresAt || now > expiresAt);
+        var idle = (!lastActivity || (now - lastActivity > 30 * 60 * 1000));
+        if (invalid || expired || idle) {
+          sessionStorage.removeItem('adminToken');
+          sessionStorage.removeItem('adminRole');
+          sessionStorage.removeItem('adminEmail');
+          sessionStorage.removeItem('adminLoginAt');
+          sessionStorage.removeItem('adminExpiresAt');
+          sessionStorage.removeItem('adminLastActivity');
+          var reason = invalid ? 'auth' : (expired ? 'expired' : 'idle');
+          window.location.replace('staff-login.html?reason=' + reason);
+        }
+      })();
+    </script>
     <meta charset="utf-8" />
     <meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" name="viewport" />
     <title>Shift Management | Kurunji Fun World POS</title>
@@ -12,7 +41,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="assets/css/tailwind.css" />
     
-    <link href="assets/css/pos.css" rel="stylesheet" />
+    <link href="assets/css/pos.css?v=22" rel="stylesheet" />
   </head>
   <body class="bg-surface font-body h-screen flex flex-col overflow-hidden text-slate-800 hidden" id="app-body">
     
@@ -134,9 +163,9 @@
 
     </main>
 
-    <script src="assets/js/api.js"></script>
-    <script src="assets/js/staff-auth.js"></script>
-    <script src="assets/js/pos-shift.js"></script>
+    <script src="assets/js/api.js?v=22"></script>
+    <script src="assets/js/staff-auth.js?v=22"></script>
+    <script src="assets/js/pos-shift.js?v=22"></script>
   </body>
 </html>
 

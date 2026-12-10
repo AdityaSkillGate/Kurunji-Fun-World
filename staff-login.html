@@ -5,24 +5,24 @@
     <meta charset="utf-8" />
     <meta content="width=device-width, initial-scale=1.0" name="viewport" />
     <title>Staff Billing Login | Kurunji Fun World</title>
-    
+
     <!-- Google Fonts -->
     <link href="https://fonts.googleapis.com" rel="preconnect" />
     <link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect" />
     <link href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    
+
     <!-- Material Symbols -->
     <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
-    
+
     <!-- Tailwind CSS -->
     <link rel="stylesheet" href="assets/css/tailwind.css" />
-    <link href="assets/css/pos.css" rel="stylesheet" />
+    <link href="assets/css/pos.css?v=22" rel="stylesheet" />
   </head>
   <body class="bg-slate-900 font-body min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950">
-    
+
     <!-- Login Card -->
     <div class="bg-white rounded-3xl shadow-2xl border border-slate-100/20 w-full max-w-md p-6 sm:p-8 relative overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-      
+
       <!-- Top Decorative Accent -->
       <div class="absolute top-0 left-0 right-0 h-2 bg-gradient-to-r from-primary via-indigo-500 to-cyan-400"></div>
 
@@ -31,42 +31,51 @@
         <h1 class="text-2xl font-black text-slate-800 tracking-tight">Staff Billing POS</h1>
         <p class="text-slate-500 text-xs sm:text-sm mt-1 font-medium">Kurunji Fun World • Kodaikanal</p>
       </div>
-      
-      <form id="staff-login-form" class="space-y-4">
+
+      <form id="staff-login-form" class="space-y-4" autocomplete="off">
+        <div id="session-notice" class="hidden bg-blue-50 border border-blue-200 text-blue-800 text-xs sm:text-sm p-3 rounded-xl flex items-center gap-2">
+          <span class="material-symbols-outlined text-base shrink-0">schedule</span>
+          <span id="session-notice-text">Please sign in to access POS billing.</span>
+        </div>
+
         <div id="login-error" class="hidden bg-red-50 border border-red-200 text-red-700 text-xs sm:text-sm p-3 rounded-xl flex items-center gap-2">
           <span class="material-symbols-outlined text-base shrink-0">error</span>
           <span id="login-error-text">Invalid credentials.</span>
         </div>
-        
+
         <div>
-          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1" for="email">Staff Email / ID</label>
-          <div class="relative">
-            <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-lg">badge</span>
-            <input type="email" id="email" value="staff@exmail.com" class="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 focus:border-primary focus:ring-2 focus:ring-primary/20 text-slate-900 bg-slate-50 focus:bg-white text-sm font-medium transition-all" placeholder="staff@exmail.com" required />
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1" for="email">Staff / Admin Email</label>
+          <div class="auth-input-wrap">
+            <span class="material-symbols-outlined text-slate-400 text-lg auth-icon-left">badge</span>
+            <input type="email" id="email" value="" class="w-full auth-input-pad py-2.5 rounded-xl border border-slate-300 focus:border-primary focus:ring-2 focus:ring-primary/20 text-slate-900 bg-slate-50 focus:bg-white text-sm font-medium transition-all" placeholder="Enter your email (e.g. sheema@kfw.com)" autocomplete="username" required />
           </div>
         </div>
-        
+
         <div>
           <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1" for="password">Password</label>
-          <div class="relative">
-            <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-lg">lock</span>
-            <input type="password" id="password" value="Admin@2026" class="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 focus:border-primary focus:ring-2 focus:ring-primary/20 text-slate-900 bg-slate-50 focus:bg-white text-sm font-medium transition-all" placeholder="••••••••" required />
+          <div class="auth-input-wrap">
+            <span class="material-symbols-outlined text-slate-400 text-lg auth-icon-left">lock</span>
+            <input type="password" id="password" value="" class="w-full auth-input-pad py-2.5 rounded-xl border border-slate-300 focus:border-primary focus:ring-2 focus:ring-primary/20 text-slate-900 bg-slate-50 focus:bg-white text-sm font-medium transition-all" placeholder="Enter your password" autocomplete="current-password" required />
+            <button type="button" id="toggle-password-btn" class="auth-eye-btn" aria-label="Show password" title="Show password">
+              <span class="material-symbols-outlined text-lg" id="toggle-password-icon">visibility</span>
+            </button>
           </div>
         </div>
-        
+
         <button type="submit" id="login-btn" class="w-full py-3.5 px-4 bg-primary hover:bg-blue-700 text-white font-bold rounded-xl shadow-lg hover:shadow-xl transition-all flex justify-center items-center gap-2 text-sm sm:text-base mt-2">
           <span>Login to Billing</span>
           <span class="material-symbols-outlined text-base hidden animate-spin" id="login-spinner">progress_activity</span>
         </button>
 
-        <div class="pt-3 border-t border-slate-100 text-center">
-          
+        <div class="pt-3 border-t border-slate-100 text-center flex items-center justify-center gap-1.5 text-[11px] text-slate-400 font-medium">
+          <span class="material-symbols-outlined text-sm text-emerald-600">verified_user</span>
+          <span>Secured Session • 4h Login Period / 30m Idle Lock</span>
         </div>
       </form>
     </div>
 
     <!-- Scripts -->
-    <script src="assets/js/api.js?v=20"></script>
-    <script src="assets/js/staff-auth.js?v=20"></script>
+    <script src="assets/js/api.js?v=22"></script>
+    <script src="assets/js/staff-auth.js?v=22"></script>
   </body>
 </html>

@@ -5,9 +5,29 @@
     <!-- Instant Pre-Render Staff Auth Security Guard -->
     <script>
       (function() {
-        var token = sessionStorage.getItem('adminToken') || localStorage.getItem('adminToken');
-        if (!token) {
-          window.location.replace('staff-login.html');
+        document.documentElement.classList.add('pos-auth-pending');
+        try {
+          localStorage.removeItem('adminToken');
+          localStorage.removeItem('adminRole');
+          localStorage.removeItem('adminEmail');
+        } catch (e) {}
+        var token = sessionStorage.getItem('adminToken') || '';
+        var email = sessionStorage.getItem('adminEmail') || '';
+        var expiresAt = parseInt(sessionStorage.getItem('adminExpiresAt') || '0', 10);
+        var lastActivity = parseInt(sessionStorage.getItem('adminLastActivity') || '0', 10);
+        var now = Date.now();
+        var invalid = (!token || !email || token === 'TKN-STAFF-ACTIVE' || token === 'mock-token-123');
+        var expired = (!expiresAt || now > expiresAt);
+        var idle = (!lastActivity || (now - lastActivity > 30 * 60 * 1000));
+        if (invalid || expired || idle) {
+          sessionStorage.removeItem('adminToken');
+          sessionStorage.removeItem('adminRole');
+          sessionStorage.removeItem('adminEmail');
+          sessionStorage.removeItem('adminLoginAt');
+          sessionStorage.removeItem('adminExpiresAt');
+          sessionStorage.removeItem('adminLastActivity');
+          var reason = invalid ? 'auth' : (expired ? 'expired' : 'idle');
+          window.location.replace('staff-login.html?reason=' + reason);
         }
       })();
     </script>
@@ -20,7 +40,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="assets/css/tailwind.css" />
-    <link href="assets/css/pos.css" rel="stylesheet" />
+    <link href="assets/css/pos.css?v=22" rel="stylesheet" />
   </head>
   <body class="bg-surface font-body min-h-screen flex flex-col overflow-x-hidden text-slate-800" id="app-body">
     
@@ -168,7 +188,7 @@
           <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
             <button type="button" onclick="POSShare.sendCurrentDashboardReportToOwner()" style="flex: 1; min-width: 220px; background: #22c55e; color: #ffffff; font-weight: 800; font-size: 14px; padding: 12px 20px; border-radius: 12px; border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 4px 12px rgba(34, 197, 94, 0.4); transition: background 0.2s;">
               <span class="material-symbols-outlined" style="font-size: 20px;">send</span>
-              <span>Send Report to Owner (+91 97511 82000)</span>
+              <span>Send Report to Owner (+91 96551 82000)</span>
             </button>
             <button type="button" onclick="POSShare.copyCurrentDashboardReport()" style="background: rgba(255,255,255,0.15); color: #ffffff; font-weight: 700; font-size: 13px; padding: 12px 18px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.25); cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
               <span class="material-symbols-outlined" style="font-size: 18px;">content_copy</span>
@@ -202,7 +222,7 @@
           <!-- Add-ons -->
           <a href="staff-pos-addons.html" class="pos-action-btn bg-pink-600 hover:bg-pink-700 text-white p-4 md:p-5 rounded-xl shadow flex flex-col items-center justify-center gap-2 text-center">
             <span class="material-symbols-outlined text-3xl md:text-4xl">shopping_bag</span>
-            <span class="font-bold text-sm md:text-base">Add-ons<br><span class="text-xs font-normal opacity-80">Direct Billing</span></span>
+            <span class="font-bold text-sm md:text-base">Add-ons &amp; Socks<br><span class="text-xs font-normal opacity-90" id="dash-socks-badge">Direct Billing</span></span>
           </a>
           <!-- Check-in -->
           <a href="staff-pos-checkin.html" class="pos-action-btn bg-slate-800 hover:bg-slate-900 text-white p-4 md:p-5 rounded-xl shadow flex flex-col items-center justify-center gap-2 text-center">
@@ -281,12 +301,12 @@
             </form>
         </div>
     </div>
-      <script src="assets/js/pos-data.js?v=20"></script>
-    <script src="assets/js/pos-sync.js?v=20"></script>
-    <script src="assets/js/api.js?v=20"></script>
-    <script src="assets/js/staff-auth.js?v=20"></script>
-    <script src="assets/js/pos-share.js?v=20"></script>
-    <script src="assets/js/pos.js?v=20"></script>
+      <script src="assets/js/pos-data.js?v=22"></script>
+    <script src="assets/js/pos-sync.js?v=22"></script>
+    <script src="assets/js/api.js?v=22"></script>
+    <script src="assets/js/staff-auth.js?v=22"></script>
+    <script src="assets/js/pos-share.js?v=22"></script>
+    <script src="assets/js/pos.js?v=22"></script>
 </body>
 </html>
 
